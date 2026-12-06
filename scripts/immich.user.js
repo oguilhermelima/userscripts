@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Immich — YouTube-Style Player, Cards & Album Sidebar
 // @namespace    immich-player
-// @version      2.5.7
+// @version      2.6.0
 // @author       oguilhermelima
 // @description  YouTube-style video player for Immich: original quality with automatic fallback, 0.25x–5x speed, one-click audio boost, seek keys, J/K/L shortcuts, picture-in-picture and video marks (moments and intervals, pasted in bulk, stored on the server); a YouTube-style card view with title, date and duration, grouping and sorting; and an album sidebar that follows the same order. Add your own server as a user @match in your userscript manager.
 // @match        https://demo.immich.app/*
@@ -93,7 +93,7 @@
         const HOME_PAGE_RE = /^\/photos(?:\/([0-9a-f-]{36}))?\/?$/;
         const FAVORITES_PAGE_RE = /^\/favorites(?:\/photos\/([0-9a-f-]{36}))?\/?$/;
         // The card view's page types, as their settings are named.
-        const TYPE_SUFFIX = { album: 'Album', home: 'Home', favorites: 'Favorites' };
+        const TYPE_SUFFIX = { album: 'Album', home: 'Home', favorites: 'Favorites', search: 'Search' };
         const ORIGINAL_PREF = 'always-load-original-video';
 
         const RATE_MIN = 0.25;
@@ -195,14 +195,16 @@
                 album: true,
                 home: Boolean(getSetting('cardsHome', true)),
                 favorites: Boolean(getSetting('cardsFavorites', true)),
+                search: Boolean(getSetting('cardsSearch', true)),
             },
-            // How our view lays items out, per page type: cards with titles,
-            // or a plain thumbnail grid.
+            // How our view lays items out for each page type.
             cardLayouts: {
                 album: getSetting('cardsLayoutAlbum', 'cards') === 'grid' ? 'grid' : 'cards',
                 home: getSetting('cardsLayoutHome', 'grid') === 'cards' ? 'cards' : 'grid',
                 favorites: getSetting('cardsLayoutFavorites', 'grid') === 'cards' ? 'cards' : 'grid',
+                search: ['cards', 'grid', 'list'].includes(getSetting('cardsLayoutSearch', 'cards')) ? getSetting('cardsLayoutSearch', 'cards') : 'cards',
             },
+            cardAspectRatio: null,
             // Group and order of the open card view, read per page type
             // when it opens (see CARD_ORDER_DEFAULTS).
             cardGroup: 'month',
@@ -292,6 +294,7 @@
             html:not(.dark) #iv-marks-page,
             html:not(.dark) .iv-modal,
             html:not(.dark) .iv-albums-bar,
+            html:not(.dark) .iv-album-catalog,
             html:not(.dark) .iv-native-bar,
             html:not(.dark) .iv-native-chip,
             html:not(.dark).iv-sharing-page main,
@@ -392,6 +395,7 @@
                 border: 0;
                 border-top: 1px solid var(--iv-border);
             }
+            .iv-menu-heading { padding:8px 12px 3px; color:var(--iv-muted); font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
 
             /* Bottom bar, laid out like YouTube's: bare icons on one row.
                Left: loop, previous, play, next, volume, audio boost, time.
@@ -1163,18 +1167,30 @@
             /* Album cover beside the name, as a channel page shows its avatar. */
             .iv-cards-head {
                 display: flex;
-                align-items: center;
+                align-items: flex-start;
                 gap: 24px;
                 padding: 16px 0 12px;
             }
             .iv-cards-head-text { min-width: 0; }
+            .iv-cards-head-text:has(> .iv-cards-album-title) > h1 { display: none; }
+            #iv-cards .iv-cards-head-text textarea.iv-cards-album-title {
+                display: block;
+                width: 100%;
+                margin: 0;
+                padding: 0 0 2px;
+                border: 0;
+                background: transparent;
+                color: inherit;
+                resize: none;
+            }
             .iv-cards-cover {
                 flex-shrink: 0;
-                width: 160px;
-                height: 160px;
+                width: min(240px, 34vw);
+                height: auto;
                 border-radius: 20px;
                 background: var(--iv-surface);
                 object-fit: cover;
+                aspect-ratio: var(--iv-cover-ratio, 3 / 4);
                 box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
             }
             .iv-cards-cover[hidden] { display: none; }
@@ -1244,6 +1260,24 @@
                 object-fit: cover;
             }
             .iv-card-thumb video { background: #000; }
+            #iv-cards.is-list .iv-cards-grid { display: flex; flex-direction: column; gap: 4px; }
+            #iv-cards.is-list .iv-cards-grid::after { display: none; }
+            #iv-cards.is-list .iv-card {
+                box-sizing: border-box;
+                display: grid;
+                grid-template-columns: 100px minmax(0, 1fr);
+                align-items: center;
+                gap: 4px 12px;
+                width: 100%;
+                max-width: none;
+                padding: 6px;
+                border-radius: 10px;
+            }
+            #iv-cards.is-list .iv-card-thumb { grid-row: span 3; width: 100px; aspect-ratio: var(--r); }
+            #iv-cards.is-list .iv-card-title,
+            #iv-cards.is-list .iv-card-meta,
+            #iv-cards.is-list .iv-card-place { display: block; min-width: 0; }
+            #iv-cards.is-list .iv-card-thumb .iv-card-check { z-index: 2; }
             .iv-card-thumb .iv-item-badge {
                 right: 8px;
                 bottom: 8px;
@@ -1615,11 +1649,13 @@
                 opacity: 0 !important;
             }
             html.iv-albums-page main div.xl\\:hidden:has(fieldset) { display: none !important; }
+            html.iv-albums-custom main .iv-album-grid-native { display: none !important; }
+            html.iv-albums-page #user-page-header { font-size: 0; }
             .iv-albums-bar {
                 display: flex;
                 flex: 1;
                 align-items: center;
-                justify-content: flex-end;
+                justify-content: flex-start;
                 gap: 12px;
                 min-width: 0;
                 color: var(--iv-text);
@@ -1627,12 +1663,82 @@
             }
             .iv-ab-chips { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
             .iv-albums-bar .iv-searchbox { max-width: 520px; }
+            .iv-album-catalog {
+                position:absolute;
+                inset:64px 0 0;
+                overflow-y:auto;
+                --iv-bg: var(--immich-background, #111113);
+                --iv-surface: var(--immich-surface, rgba(255,255,255,.08));
+                --iv-text: var(--immich-text, #f1f1f1);
+                --iv-muted: var(--immich-text-muted, #a1a1aa);
+                --iv-border: rgba(127,127,127,.22);
+                color: var(--iv-text);
+                padding: 8px 16px 48px;
+            }
+            .iv-album-catalog-bar,.iv-album-bulk { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 16px; }
+            .iv-album-catalog-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr)); gap:16px; }
+            .iv-album-catalog[data-columns]:not([data-columns="auto"]):not(.is-list) .iv-album-catalog-grid { grid-template-columns:repeat(var(--iv-album-columns),minmax(0,1fr)); }
+            .iv-album-catalog.is-list .iv-album-catalog-grid { display:flex; flex-direction:column; gap:6px; }
+            .iv-album-catalog-card { position:relative; min-width:0; color:inherit; }
+            .iv-album-catalog-card a { display:block; color:inherit; text-decoration:none; }
+            .iv-album-catalog-cover-frame { display:block; overflow:hidden; border-radius:14px; }
+            .iv-album-catalog-cover { display:block; width:100%; aspect-ratio:var(--iv-cover-ratio,1); object-fit:cover; background:var(--iv-bg); border-radius:inherit; transition:transform .18s ease; }
+            @media (hover:hover) and (prefers-reduced-motion:no-preference) {
+                .iv-album-catalog-card a:hover .iv-album-catalog-cover { transform:scale(1.05); }
+            }
+            .iv-album-catalog-placeholder { display:grid; place-items:center; color:var(--iv-muted); }
+            .iv-album-catalog-placeholder svg { width:36px; height:36px; }
+            .iv-album-catalog-info { padding:10px 0 12px; }
+            .iv-album-catalog-info strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .iv-album-catalog-meta { margin-top:4px; color:var(--iv-muted); font-size:12px; }
+            .iv-album-catalog-description { display:-webkit-box; overflow:hidden; margin-top:5px; color:var(--iv-muted); font-size:12px; line-height:1.4; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+            .iv-album-tag-chips { display:flex; gap:5px; flex-wrap:wrap; margin-top:8px; }
+            .iv-album-tag-chips .iv-chip { height:24px; padding:0 9px; font-size:11px; }
+            .iv-album-catalog-check { position:absolute; z-index:1; top:8px; left:8px; width:22px; height:22px; accent-color:var(--iv-accent,#4250af); }
+            .iv-album-catalog-check { appearance:none; border:2px solid white; border-radius:50%; background:rgba(0,0,0,.35); box-shadow:0 1px 4px rgba(0,0,0,.5); }
+            .iv-album-catalog-check:checked { background:var(--iv-accent,#4250af); }
+            .iv-album-catalog-check:checked::after { content:""; display:block; width:5px; height:9px; margin:3px 6px; border:solid white; border-width:0 2px 2px 0; transform:rotate(45deg); }
+            .iv-album-catalog-card.is-selected { outline:2px solid var(--iv-accent,#4250af); }
+            .iv-album-catalog-group { width:100%; margin:16px 0 18px; border-radius:10px; background:rgba(127,127,127,.1); }
+            .iv-album-catalog-group-toggle { display:flex; align-items:center; gap:10px; width:100%; margin-bottom:6px; padding:12px 14px; border:0; border-radius:inherit; background:transparent; color:inherit; text-align:left; cursor:pointer; }
+            .iv-album-catalog-group-toggle svg { flex:none; transition:transform .15s ease; }
+            .iv-album-catalog-group.is-collapsed .iv-album-catalog-group-toggle svg { transform:rotate(-90deg); }
+            .iv-album-catalog-group-title { font-size:2.25rem; font-weight:700; line-height:1.15; }
+            .iv-album-catalog-group-count { color:var(--iv-muted); font-size:13px; font-weight:400; }
+            .iv-album-catalog.is-list .iv-album-catalog-card a { display:grid; grid-template-columns:52px minmax(0,1fr); align-items:center; gap:12px; min-height:64px; }
+            .iv-album-catalog.is-list .iv-album-catalog-cover-frame { width:52px; flex:none; }
+            .iv-album-catalog.is-list .iv-album-catalog-cover { width:52px; height:auto; aspect-ratio:var(--iv-cover-ratio,1); border-radius:inherit; }
+            .iv-album-catalog.is-list .iv-album-catalog-info { min-width:0; padding:6px 12px 6px 0; }
+            .iv-album-catalog.is-list .iv-album-catalog-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .iv-album-native-grid { margin-left:auto; }
+            .iv-prefix-dialog { position:fixed; inset:50% auto auto 50%; transform:translate(-50%,-50%); margin:0; box-sizing:border-box; width:min(560px,calc(100vw - 32px)); max-height:min(80vh,680px); overflow:auto; padding:20px; border:1px solid var(--iv-border); border-radius:14px; background:var(--iv-surface); color:var(--iv-text); box-shadow:0 16px 48px rgba(0,0,0,.5); }
+            .iv-prefix-dialog::backdrop { background:rgba(0,0,0,.65); }
+            .iv-prefix-dialog h2 { margin:0 0 14px; font-size:18px; }
+            .iv-prefix-dialog label { display:block; margin-bottom:6px; color:var(--iv-muted); font-size:13px; }
+            .iv-prefix-dialog input { box-sizing:border-box; width:100%; padding:10px; border:1px solid var(--iv-border); border-radius:8px; background:var(--iv-bg); color:inherit; font:inherit; }
+            .iv-prefix-dialog select { box-sizing:border-box; width:100%; margin:0 0 12px; padding:10px; border:1px solid var(--iv-border); border-radius:8px; background:var(--iv-bg); color:inherit; font:inherit; }
+            .iv-prefix-preview { max-height:30vh; overflow:auto; margin:12px 0; padding:10px; border-radius:8px; background:var(--iv-bg); white-space:pre-wrap; overflow-wrap:anywhere; }
+            .iv-prefix-actions { display:flex; justify-content:flex-end; gap:8px; }
+            .iv-asset-tags-list { display:grid; gap:6px; white-space:normal; }
+            .iv-prefix-dialog .iv-asset-tags-list label { display:flex; align-items:center; gap:8px; margin:0; color:inherit; }
+            .iv-prefix-dialog .iv-asset-tags-list input { width:auto; }
+            .iv-asset-tags-create { display:flex; gap:8px; }
+            @media (max-width: 768px) {
+                html.iv-albums-page #user-page-header { font-size:0; }
+                .iv-albums-bar { justify-content:flex-start; overflow:hidden; }
+                .iv-ab-chips { flex:1 1 auto; overflow-x:auto; }
+                .iv-albums-bar .iv-chip-value { display:none; }
+                .iv-albums-bar .iv-chip { width:36px; min-width:36px; padding:0; justify-content:center; }
+                .iv-albums-bar [data-ab="create"] { width:36px; min-width:36px; padding:0; justify-content:center; }
+                .iv-albums-bar [data-ab="search"] { flex-shrink:0; }
+                .iv-album-catalog:not(.is-list) .iv-album-catalog-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+                .iv-album-catalog[data-columns]:not([data-columns="auto"]):not(.is-list) .iv-album-catalog-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+            }
             @media (max-width: 640px) {
                 .iv-albums-bar { gap: 6px; }
                 .iv-albums-bar .iv-chip { height: 34px; padding: 0 8px 0 10px; font-size: 13px; }
-                .iv-albums-bar .iv-chip-value,
-                .iv-albums-bar [data-ab="create"] .iv-action-label { display: none; }
                 .iv-albums-bar [data-ab="create"] { width: 34px; padding: 0; justify-content: center; }
+                .iv-album-catalog-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr)); }
             }
 
             /* Album page: bigger covers mean fewer columns. */
@@ -1824,11 +1930,20 @@
 
             /* Grid layout: the same justified rows, denser, thumbnails only. */
             #iv-cards.is-grid .iv-cards-grid { --iv-row-h: 200px; gap: 4px; }
+            #iv-cards[data-columns]:not([data-columns="auto"]):not(.is-list) .iv-cards-grid { display:grid; grid-template-columns:repeat(var(--iv-columns),minmax(0,1fr)); }
+            #iv-cards[data-columns]:not([data-columns="auto"]):not(.is-list) .iv-cards-grid::after { display:none; }
+            #iv-cards[data-columns]:not([data-columns="auto"]):not(.is-list) .iv-card-thumb { aspect-ratio:var(--r); }
+            #iv-cards.is-original:not(.is-list) .iv-cards-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); align-items:start; }
+            #iv-cards.is-original:not(.is-list) .iv-cards-grid::after { display:none; }
+            #iv-cards.is-original[data-columns]:not([data-columns="auto"]):not(.is-list) .iv-cards-grid { grid-template-columns:repeat(var(--iv-columns),minmax(0,1fr)); }
             #iv-cards.is-grid .iv-card { padding: 0; border-radius: 0; }
             #iv-cards.is-grid .iv-card:hover { background: transparent; }
             #iv-cards.is-grid .iv-card:hover img { filter: brightness(1.08); }
             #iv-cards.is-grid .iv-card-thumb { border-radius: 4px; }
             #iv-cards.is-grid :is(.iv-card-title, .iv-card-meta, .iv-card-place) { display: none; }
+            html.iv-search-cards-on #search-content { position: relative; min-height: calc(100vh - 96px); }
+            html.iv-search-cards-on #search-content > :not(#iv-cards) { display: none !important; }
+            html.iv-search-cards-on #search-content > #iv-cards { visibility: visible; }
             #iv-cards .iv-status button {
                 margin-top: 8px;
                 padding: 6px 14px;
@@ -2048,7 +2163,7 @@
                 .iv-cards-head { gap: 14px; padding: 8px 4px 4px; }
                 .iv-cards-back { margin-left: -4px; }
                 .iv-cards-bar.is-stuck .iv-cards-back { width: 34px; margin-left: -2px; }
-                .iv-cards-cover { width: 88px; height: 88px; border-radius: 14px; }
+                .iv-cards-cover { width: 96px; height: auto; border-radius: 14px; }
                 .iv-cards-head h1 { font-size: 28px; }
                 .iv-cards-sub { margin-top: 6px; font-size: 13px; }
                 .iv-cards-bar { top: -4px; gap: 8px; margin: 0 -8px; padding: 8px; }
@@ -4223,6 +4338,304 @@
         let cards = null;
 
         const CARD_GROUPS = { month: 'Mês', day: 'Dia', year: 'Ano', type: 'Tipo', place: 'Local', none: 'Nenhum' };
+        const CARD_ASPECT_RATIOS = { square: 'Quadrado', '3:4': '3:4', '2:3': '2:3', '9:16': '9:16', Original: 'Original' };
+        const CARD_ASPECT_VALUES = { square: 1, '3:4': 3 / 4, '2:3': 2 / 3, '9:16': 9 / 16 };
+        state.cardAspectRatio = aspectRatioValue(getSetting('cardsAspectRatio', '3:4'));
+        function aspectRatioValue(value) {
+            return ['square', '3:4', '2:3', '9:16', 'Original'].includes(value) ? value : '3:4';
+        }
+        function itemThumbnailRatio(item) { return Number.isFinite(item?.ratio) && item.ratio > 0 ? item.ratio : 1; }
+
+        const ALBUM_COVER_ASPECT_RATIOS = { '3:4': '3:4', '2:3': '2:3', '9:16': '9:16', square: 'Quadrado', Original: 'Original' };
+        function albumAspectRatioValue(value) { return ['square', '3:4', '2:3', '9:16'].includes(value) ? value : 'square'; }
+        function albumCoverAspectRatioValue(value) { return ['3:4', '2:3', '9:16', 'square', 'Original'].includes(value) ? value : '3:4'; }
+        function cardColumnValue(value) { return value === 'auto' || value == null || !Number.isInteger(Number(value)) || Number(value) < 2 || Number(value) > 8 ? 'auto' : Number(value); }
+
+        function albumCatalogToggleSortOrder(order, persist) {
+            const current = order === 'desc' ? 'desc' : 'asc';
+            const next = current === 'asc' ? 'desc' : 'asc';
+            persist(next);
+            return next;
+        }
+
+        function albumCatalogGroupChoice(choice) {
+            return choice === 'tags' ? { mode: 'none', tags: true } : { mode: choice, tags: false };
+        }
+
+        function albumCatalogGroupChipLabel(mode, tags) {
+            return `Group by ${tags ? 'tag' : mode}`;
+        }
+
+        function albumCatalogColumnsAtWidth(columns, width) {
+            if (width <= 768) return columns === 'auto' ? 2 : Math.min(columns, 2);
+            return columns;
+        }
+
+        function albumCatalogGroupAlbums(albums, mode, currentUserId) {
+            if (mode === 'none') return [{ key: '', label: '', albums }];
+            if (mode === 'owner') {
+                const grouped = new Map();
+                for (const album of albums) {
+                    const owner = album.albumUsers?.[0]?.user;
+                    const key = owner?.id ?? 'unknown';
+                    if (!grouped.has(key)) grouped.set(key, { key, label: key === currentUserId ? 'Meus álbuns' : owner?.name ?? 'Proprietário desconhecido', current: key === currentUserId, albums: [] });
+                    grouped.get(key).albums.push(album);
+                }
+                return albumCatalogSortGroups([...grouped.values()], 'az', 'owner', currentUserId);
+            }
+            if (mode === 'year') {
+                const grouped = new Map();
+                for (const album of albums) {
+                    const value = album.endDate ?? album.startDate ?? album.createdAt;
+                    const year = value && Number.isFinite(Date.parse(value)) ? String(new Date(value).getUTCFullYear()) : 'unknown';
+                    if (!grouped.has(year)) grouped.set(year, { key: year, label: year === 'unknown' ? 'Ano desconhecido' : year, albums: [] });
+                    grouped.get(year).albums.push(album);
+                }
+                return [...grouped.values()];
+            }
+            const tagged = groupAlbumsByTag(albums);
+            return [...tagged].map(([key, group]) => ({ key, label: albumCatalogGroupLabel(key), albums: group }));
+        }
+
+        function albumCatalogSortGroups(groups, order, mode, currentUserId) {
+            const known = groups.filter(group => group.key !== 'unknown' && group.key !== 'Sem tags');
+            const unknown = groups.filter(group => group.key === 'unknown' || group.key === 'Sem tags');
+            known.sort((a, b) => {
+                if (mode === 'owner' && (a.key === currentUserId || b.key === currentUserId)) return a.key === currentUserId ? -1 : 1;
+                if (mode === 'year') return (Number(a.key) - Number(b.key)) * (order === 'oldest' ? 1 : -1);
+                const result = compareText(a.label, b.label);
+                return order === 'za' ? -result : result;
+            });
+            return [...known, ...unknown];
+        }
+
+        function albumCatalogSortAlbums(albums, sortBy, order) {
+            const values = {
+                title: album => album.albumName ?? '',
+                count: album => Number(album.assetCount ?? 0),
+                modified: album => Date.parse(album.updatedAt ?? '') || 0,
+                created: album => Date.parse(album.createdAt ?? '') || 0,
+                recent: album => Date.parse(album.endDate ?? '') || 0,
+                oldest: album => Date.parse(album.startDate ?? '') || 0,
+            };
+            const getValue = values[sortBy] ?? values.title;
+            const sign = order === 'desc' ? -1 : 1;
+            return [...albums].sort((a, b) => {
+                if (['recent', 'oldest'].includes(sortBy)) {
+                    const leftMissing = !(sortBy === 'recent' ? a.endDate : a.startDate);
+                    const rightMissing = !(sortBy === 'recent' ? b.endDate : b.startDate);
+                    if (leftMissing !== rightMissing) return leftMissing ? 1 : -1;
+                }
+                const left = getValue(a); const right = getValue(b);
+                const result = typeof left === 'number' && typeof right === 'number' ? left - right : compareText(left, right);
+                return result * sign || compareText(a.albumName ?? '', b.albumName ?? '');
+            });
+        }
+
+        function albumControlSections(mode) {
+            return mode === 'cards' ? ['mode', 'aspect', 'columns'] : ['mode'];
+        }
+
+        function albumCatalogGroupMode(label) {
+            const value = normalize(label ?? '');
+            return /year|ano/.test(value) ? 'year' : /owner|proprietario/.test(value) ? 'owner' : /tag/.test(value) ? 'tags' : 'none';
+        }
+
+        function albumCatalogSortKey(label) {
+            const value = normalize(label ?? '');
+            if (/title|titulo/.test(value)) return 'title';
+            if (/item|count|itens/.test(value)) return 'count';
+            if (/created|criacao/.test(value)) return 'created';
+            if (/recent|recente|oldest|antiga/.test(value)) return value.includes('oldest') || value.includes('antiga') ? 'oldest' : 'recent';
+            return 'modified';
+        }
+
+        function albumCatalogSortOrderFromPath(path) {
+            return /\b18\.\d+/.test(path ?? '') ? 'desc' : 'asc';
+        }
+
+        function albumCatalogToggleCollapsed(collapsed, mode, key) {
+            const next = { ...collapsed, [mode]: [...(collapsed[mode] ?? [])] };
+            next[mode] = next[mode].includes(key) ? next[mode].filter(value => value !== key) : [...next[mode], key];
+            return next;
+        }
+
+        function albumRenamePlan(albums, mode, search, replacement) {
+            replacement ??= '';
+            if (mode === 'add' && !search.trim()) throw new Error('Prefix is required');
+            if ((mode === 'remove' || mode === 'replace') && !search.trim()) throw new Error('Find text is required');
+            const updates = []; let skipped = 0;
+            for (const album of albums) {
+                const name = album.albumName ?? '';
+                let next = name;
+                if (mode === 'add') { if (name.startsWith(search)) { skipped++; continue; } next = search + name; }
+                else if (mode === 'remove') { if (!name.startsWith(search)) { skipped++; continue; } next = name.slice(search.length); }
+                else if (mode === 'replace') next = name.split(search).join(replacement);
+                if (!next.trim()) throw new Error('Album name cannot be empty');
+                if (next === name) skipped++; else updates.push({ id: album.id, name: next });
+            }
+            return { updates, skipped, preview: updates.slice(0, 5) };
+        }
+
+        function renameAlbumRequest(id, name) {
+            if (!id || !name.trim()) throw new Error('Album ID and name are required');
+            return { path: `/albums/${encodeURIComponent(id)}`, method: 'PATCH', body: { albumName: name } };
+        }
+
+        function createAssetTagRequest(name) {
+            if (!name.trim()) throw new Error('Tag name is required');
+            return { path: '/tags', method: 'PUT', body: { tags: [name.trim()] } };
+        }
+
+        function addAssetTagsRequest(ids, tagIds) {
+            if (!Array.isArray(ids) || !ids.length || ids.some(id => !id)) throw new Error('Asset IDs are required');
+            if (!Array.isArray(tagIds) || !tagIds.length || tagIds.some(id => !id)) throw new Error('Tag IDs are required');
+            return { path: '/tags/assets', method: 'PUT', body: { assetIds: ids, tagIds } };
+        }
+
+        function removeAssetTagsRequest(tagId, ids) {
+            if (!tagId) throw new Error('Tag ID is required');
+            if (!Array.isArray(ids) || !ids.length || ids.some(id => !id)) throw new Error('Asset IDs are required');
+            return { path: `/tags/${encodeURIComponent(tagId)}/assets`, method: 'DELETE', body: { ids } };
+        }
+
+        function albumTagPickerOptions(albums, selectedIds, mode, query = '', typed = '') {
+            const selected = albums.filter(album => selectedIds.includes(album.id));
+            const source = mode === 'remove' ? selected : albums;
+            const names = uniqueAlbumTags(source.flatMap(album => album.tags ?? [])).sort(compareText);
+            const term = query.trim().toLocaleLowerCase();
+            const options = names.filter(name => name.toLocaleLowerCase().includes(term)).map(name => {
+                const count = selected.filter(album => album.tags.some(tag => tag.toLocaleLowerCase() === name.toLocaleLowerCase())).length;
+                return { name, create: false, checked: selected.length > 0 && count === selected.length, ...(count > 0 && count < selected.length ? { indeterminate: true } : {}) };
+            });
+            const value = typed.trim();
+            if (mode !== 'remove' && value && !names.some(name => name.toLocaleLowerCase() === value.toLocaleLowerCase()) && value.toLocaleLowerCase().includes(term)) {
+                options.unshift({ name: value, create: true, checked: false });
+            }
+            return options;
+        }
+
+        function requestTagPicker({ title, tags, selected = [], allowCreate = false, createTag = null, removeOnly = false, addOnly = false }) {
+            return new Promise(resolve => {
+                const dialog = document.createElement('dialog');
+                dialog.className = 'iv-prefix-dialog';
+                dialog.innerHTML = `<form method="dialog"><h2></h2>${removeOnly || addOnly ? '' : '<label>Ação</label><select data-mode><option value="add">Adicionar</option><option value="remove">Remover</option></select>'}${allowCreate ? '<label>Novo marcador</label><input data-new autocomplete="off">' : ''}<label>Pesquisar marcadores</label><input type="search" data-search autocomplete="off"><div class="iv-prefix-preview iv-asset-tags-list" role="group" aria-label="Marcadores disponíveis"></div><p class="iv-prefix-summary" aria-live="polite">Selecione marcadores.</p><div class="iv-prefix-actions"><button class="iv-action" value="cancel">Cancelar</button><button class="iv-action is-primary" value="apply" disabled>Aplicar</button></div></form>`;
+                const form = dialog.querySelector('form');
+                const list = dialog.querySelector('[data-search]').nextElementSibling;
+                const search = dialog.querySelector('[data-search]');
+                const newInput = dialog.querySelector('[data-new]');
+                const mode = dialog.querySelector('[data-mode]');
+                const summary = dialog.querySelector('.iv-prefix-summary');
+                const apply = dialog.querySelector('[value="apply"]');
+                const chosen = new Set([...selected, ...tags.filter(tag => tag.checked).map(tag => tag.id ?? tag.name)]);
+                dialog.querySelector('h2').textContent = title;
+                const currentMode = () => mode?.value ?? (removeOnly ? 'remove' : 'add');
+                const render = () => {
+                    const available = tags.filter(tag => currentMode() !== 'remove' || tag.inSelection !== false)
+                        .filter(tag => tag.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())).slice(0, 100);
+                    const typed = newInput?.value.trim() ?? '';
+                    if (allowCreate && currentMode() === 'add' && typed && !tags.some(tag => tag.name.toLocaleLowerCase() === typed.toLocaleLowerCase())) {
+                        available.unshift({ id: `new:${typed}`, name: `Criar “${typed}”`, typed, create: true });
+                    }
+                    list.replaceChildren();
+                    for (const tag of available) {
+                        const label = document.createElement('label');
+                        const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = tag.id ?? tag.name; checkbox.checked = chosen.has(checkbox.value) || Boolean(tag.checked);
+                        checkbox.indeterminate = Boolean(tag.indeterminate);
+                        checkbox.addEventListener('change', () => { checkbox.checked ? chosen.add(checkbox.value) : chosen.delete(checkbox.value); update(); });
+                        const text = document.createElement('span'); text.textContent = tag.name;
+                        label.append(checkbox, text); list.append(label);
+                    }
+                    if (!available.length) list.textContent = 'Nenhum marcador encontrado.';
+                    update();
+                };
+                const update = () => {
+                    apply.disabled = !chosen.size;
+                    summary.textContent = chosen.size ? `${chosen.size} marcador${chosen.size === 1 ? '' : 'es'} selecionado${chosen.size === 1 ? '' : 's'} para ${currentMode() === 'add' ? 'adicionar' : 'remover'}.` : 'Selecione marcadores.';
+                };
+                search.addEventListener('input', render);
+                newInput?.addEventListener('input', render);
+                mode?.addEventListener('change', render);
+                form.addEventListener('submit', event => { event.preventDefault(); if (event.submitter?.value === 'apply' && chosen.size) dialog.close('apply'); });
+                dialog.addEventListener('close', async () => {
+                    let values = [...chosen];
+                    if (dialog.returnValue === 'apply' && allowCreate && createTag) {
+                        try {
+                            values = await Promise.all(values.map(async value => value.startsWith('new:') ? createTag(value.slice(4)) : value));
+                        } catch (error) { showToast('Não foi possível criar o marcador'); console.warn('[immich-player] tag creation failed', error); values = []; }
+                    }
+                    dialog.remove();
+                    resolve(dialog.returnValue === 'apply' && values.length ? { mode: currentMode(), values } : null);
+                }, { once: true });
+                document.body.append(dialog); render(); dialog.showModal(); (newInput ?? search).focus();
+            });
+        }
+
+        async function patchAlbumName(id, name) {
+            const request = renameAlbumRequest(id, name);
+            return api(request.path, { method: request.method, body: request.body });
+        }
+
+        async function requestAssetTags(items) {
+            const initialTags = await api('/tags');
+            return requestTagPicker({
+                title: 'Marcadores dos itens',
+                tags: (Array.isArray(initialTags) ? initialTags : []).map(tag => ({ id: tag.id, name: tag.name })),
+                allowCreate: true,
+                createTag: async name => {
+                    const request = createAssetTagRequest(name);
+                    await api(request.path, { method: request.method, body: request.body });
+                    const tags = await api('/tags');
+                    return tags.find(tag => tag.name === name)?.id;
+                },
+            }).then(result => result && ({ mode: result.mode, tagIds: result.values.filter(Boolean) }));
+        }
+
+        let albumCoverAspectRatio = albumCoverAspectRatioValue(getSetting('albumCoverAspectRatio', '3:4'));
+
+        function listRowData(item) {
+            const bytes = item.size;
+            let size = '';
+            if (Number.isFinite(bytes) && bytes > 0) {
+                const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+                const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+                size = `${Number((bytes / (1024 ** index)).toFixed(index ? 1 : 0))} ${units[index]}`;
+            }
+            return {
+                id: item.id,
+                title: item.fileName || (item.isVideo ? 'Vídeo' : 'Foto'),
+                date: item.takenAt,
+                duration: item.duration != null ? String(item.duration) : '',
+                size,
+            };
+        }
+
+        function searchRequest(query, page) {
+            const filters = typeof query === 'string' ? { query: query.trim() } : query;
+            if (!filters || !Object.keys(filters).length || Object.values(filters).every(value => !value)) {
+                throw new Error('Search query is required');
+            }
+            if (!Number.isSafeInteger(page) || page < 1) throw new Error('Search page is invalid');
+            const smart = typeof filters.query === 'string' && Boolean(filters.query.trim());
+            return {
+                path: smart ? '/search/smart' : '/search/metadata',
+                method: 'POST',
+                body: {
+                    visibility: 'timeline', page, withExif: true,
+                    ...filters,
+                    ...(smart ? { query: filters.query.trim(), language: navigator.language } : {}),
+                },
+            };
+        }
+
+        function nextSearchPage(response, page) {
+            const next = Number(response?.assets?.nextPage);
+            return Number.isSafeInteger(next) && next > 0 ? next : null;
+        }
+
+        function searchResultItems(response) {
+            return response?.assets?.items ?? [];
+        }
         const CARD_SORTS = {
             'date-desc': 'Mais recentes',
             'date-asc': 'Mais antigos',
@@ -4244,13 +4657,171 @@
             album: { group: 'type', sort: 'name-asc' },
             home: { group: 'month', sort: 'date-desc' },
             favorites: { group: 'month', sort: 'date-desc' },
+            search: { group: 'month', sort: 'date-desc' },
         };
         const cardOrderKey = (type, part) => `cards${part}${TYPE_SUFFIX[type]}`;
         const CARD_PAGE = 500;
         const CARD_CHUNK = 60;
         const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+        function parseAlbumTags(description) {
+            const line = (description ?? '').split('\n').find(value => /^\[\[tags:.*\]\]$/.test(value));
+            if (!line) return [];
+            return uniqueAlbumTags(line.slice(7, -2).split(','));
+        }
+
+        function uniqueAlbumTags(tags) {
+            const seen = new Set();
+            return tags.map(tag => tag.trim()).filter(tag => {
+                const key = tag.toLocaleLowerCase();
+                if (!key || seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+        }
+
+        function writeAlbumTags(description, tags) {
+            const text = description ?? '';
+            const lines = text ? text.split('\n') : [];
+            const index = lines.findIndex(value => /^\[\[tags:.*\]\]$/.test(value));
+            if (index >= 0) lines.splice(index, 1);
+            const clean = uniqueAlbumTags(tags);
+            if (clean.length) lines.splice(index < 0 ? lines.length : index, 0, `[[tags: ${clean.join(', ')}]]`);
+            return lines.join('\n');
+        }
+
+        function filterAlbumsByTags(albums, selectedTags, untagged) {
+            const selected = selectedTags.map(tag => tag.toLocaleLowerCase());
+            if (!selected.length && !untagged) return albums;
+            return albums.filter(album =>
+                (selected.length > 0 && selected.every(tag => album.tags.some(value => value.toLocaleLowerCase() === tag))) ||
+                (untagged && album.tags.length === 0));
+        }
+
+        function groupAlbumsByTag(albums) {
+            const groups = new Map();
+            for (const album of albums) {
+                for (const tag of album.tags.length ? uniqueAlbumTags(album.tags) : ['Sem tags']) {
+                    const groupName = groups.has(tag) ? tag : [...groups.keys()].find(value => value.toLocaleLowerCase() === tag.toLocaleLowerCase()) ?? tag;
+                    if (!groups.has(groupName)) groups.set(groupName, []);
+                    groups.get(groupName).push(album);
+                }
+            }
+            if (groups.has('Sem tags')) {
+                const untagged = groups.get('Sem tags');
+                groups.delete('Sem tags');
+                groups.set('Sem tags', untagged);
+            }
+            return groups;
+        }
+
+        function albumCatalogGroupLabel(name) {
+            return name === 'Sem tags' ? 'Sem tag' : name;
+        }
+
+        function prefixRenamePlan(items, prefix) {
+            const value = prefix;
+            if (!value.trim()) throw new Error('Prefix is required');
+            const updates = [];
+            let skipped = 0;
+            for (const item of items) {
+                const name = displayTitle(item);
+                if (name.startsWith(value)) { skipped++; continue; }
+                updates.push({ id: item.id, name: `${value}${name}` });
+            }
+            return { updates, skipped, preview: updates.slice(0, 5) };
+        }
+
+        function requestPrefix(items) {
+            return new Promise(resolve => {
+                const dialog = document.createElement('dialog');
+                dialog.className = 'iv-prefix-dialog';
+                dialog.setAttribute('aria-labelledby', 'iv-prefix-title');
+                dialog.innerHTML = `
+                    <form method="dialog">
+                        <h2 id="iv-prefix-title">Adicionar prefixo</h2>
+                        <label for="iv-prefix-value">Prefixo</label>
+                        <input id="iv-prefix-value" autocomplete="off" required>
+                        <p class="iv-prefix-summary" aria-live="polite">Digite um prefixo para ver a prévia.</p>
+                        <pre class="iv-prefix-preview"></pre>
+                        <div class="iv-prefix-actions">
+                            <button class="iv-action" value="cancel">Cancelar</button>
+                            <button class="iv-action is-primary" value="apply" disabled>Aplicar</button>
+                        </div>
+                    </form>`;
+                const form = dialog.querySelector('form');
+                const input = dialog.querySelector('input');
+                const summary = dialog.querySelector('.iv-prefix-summary');
+                const preview = dialog.querySelector('.iv-prefix-preview');
+                const apply = dialog.querySelector('[value="apply"]');
+                let plan = null;
+                input.addEventListener('keydown', event => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    if (!apply.disabled) apply.click();
+                });
+                input.addEventListener('input', () => {
+                    if (!input.value.trim()) {
+                        plan = null;
+                        summary.textContent = 'Digite um prefixo para ver a prévia.';
+                        preview.textContent = '';
+                        apply.disabled = true;
+                        return;
+                    }
+                    plan = prefixRenamePlan(items, input.value);
+                    summary.textContent = `${plan.updates.length} para renomear · ${plan.skipped} já prefixados`;
+                    preview.textContent = plan.preview.length
+                        ? `Prévia (${plan.preview.length} primeiros):\n${plan.preview.map(item => item.name).join('\n')}`
+                        : 'Nenhum item precisa ser renomeado.';
+                    apply.disabled = !plan.updates.length;
+                });
+                form.addEventListener('submit', event => {
+                    event.preventDefault();
+                    if (event.submitter?.value === 'apply' && plan?.updates.length) dialog.close('apply');
+                });
+                dialog.addEventListener('close', () => {
+                    const accepted = dialog.returnValue === 'apply' && plan?.updates.length;
+                    dialog.remove();
+                    resolve(accepted ? plan : null);
+                }, { once: true });
+                document.body.append(dialog);
+                dialog.showModal();
+                input.focus();
+            });
+        }
+
+        function requestAlbumRename(albums) {
+            return new Promise(resolve => {
+                const dialog = document.createElement('dialog'); dialog.className = 'iv-prefix-dialog';
+                dialog.innerHTML = `<form method="dialog"><h2>Renomear álbuns</h2><label>Modo</label><select><option value="add">Adicionar prefixo</option><option value="remove">Remover prefixo</option><option value="replace">Localizar e substituir</option></select><label class="iv-rename-label">Prefixo</label><input class="iv-rename-find" autocomplete="off"><label class="iv-rename-replace-label" hidden>Substituir por</label><input class="iv-rename-replace" hidden><p class="iv-prefix-summary" aria-live="polite">Informe o texto para ver a prévia.</p><pre class="iv-prefix-preview"></pre><div class="iv-prefix-actions"><button class="iv-action" value="cancel">Cancelar</button><button class="iv-action is-primary" value="apply" disabled>Aplicar</button></div></form>`;
+                const [mode, find, replacement, summary, preview, apply] = [dialog.querySelector('select'), dialog.querySelector('.iv-rename-find'), dialog.querySelector('.iv-rename-replace'), dialog.querySelector('.iv-prefix-summary'), dialog.querySelector('.iv-prefix-preview'), dialog.querySelector('[value="apply"]')];
+                let plan = null;
+                const update = () => {
+                    dialog.querySelector('.iv-rename-label').textContent = mode.value === 'replace' ? 'Localizar' : mode.value === 'remove' ? 'Prefixo' : 'Prefixo';
+                    replacement.hidden = mode.value !== 'replace'; dialog.querySelector('.iv-rename-replace-label').hidden = mode.value !== 'replace';
+                    try { plan = albumRenamePlan(albums, mode.value, find.value, replacement.value); summary.textContent = `${plan.updates.length} para renomear · ${plan.skipped} ignorados`; preview.textContent = plan.preview.map(item => item.name).join('\n'); apply.disabled = !plan.updates.length; }
+                    catch (error) { plan = null; summary.textContent = error.message; preview.textContent = ''; apply.disabled = true; }
+                };
+                mode.addEventListener('change', update); find.addEventListener('input', update); replacement.addEventListener('input', update);
+                dialog.querySelector('form').addEventListener('submit', event => { event.preventDefault(); if (event.submitter?.value === 'apply' && plan) dialog.close('apply'); });
+                dialog.addEventListener('close', () => { const result = dialog.returnValue === 'apply' ? plan : null; dialog.remove(); resolve(result); }, { once: true });
+                document.body.append(dialog); dialog.showModal(); find.focus();
+            });
+        }
+
         function cardContext() {
+            if (location.pathname === '/search' || location.pathname === '/search/') {
+                let query = null;
+                try {
+                    const parsed = JSON.parse(new URLSearchParams(location.search).get('query') || '{}');
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) query = parsed;
+                } catch {}
+                const container = document.getElementById('search-content');
+                if (query && Object.keys(query).length && container) return {
+                    view: 'search', key: `search:${location.search}`, albumId: null,
+                    assetId: null, hrefBase: '/photos/', searchQuery: query, container,
+                };
+            }
             const album = ALBUM_PAGE_RE.exec(location.pathname);
             if (album) return { view: 'album', key: `album:${album[1]}`, albumId: album[1], assetId: album[2] ?? null };
             const home = HOME_PAGE_RE.exec(location.pathname);
@@ -4263,10 +4834,12 @@
         function syncCards() {
             const context = cardContext();
             syncCardsToggle(context);
-            const main = document.getElementById('asset-grid')?.closest('main');
+            const search = context?.view === 'search';
+            const main = search ? context.container : document.getElementById('asset-grid')?.closest('main');
             const enabled = Boolean(context && main && state.cardViews[context.view]);
             document.documentElement.classList.toggle('iv-cards-on', enabled);
             document.documentElement.classList.toggle('iv-cards-album', enabled && context.view === 'album');
+            document.documentElement.classList.toggle('iv-search-cards-on', enabled && search);
             syncNativeBar(context && main && !enabled && context.view !== 'album' ? main : null);
             if (!enabled) {
                 closeCards();
@@ -4369,7 +4942,7 @@
         }
 
         function syncCardsToggle(context) {
-            const host = context && context.view !== 'album' && document.querySelector('#dashboard-navbar section.justify-end');
+            const host = context && !['album', 'search'].includes(context.view) && document.querySelector('#dashboard-navbar section.justify-end');
             let button = document.querySelector('.iv-cards-toggle');
             if (!host) {
                 button?.remove();
@@ -4403,6 +4976,7 @@
             if (!cards) return;
             cards.generation++;
             closePopup();
+            restoreNativeAlbumTitle(cards);
             cards.root.remove();
             cards = null;
         }
@@ -4425,6 +4999,7 @@
                             <h1></h1>
                             <p class="iv-cards-sub"></p>
                             <p class="iv-cards-desc"></p>
+                            <div class="iv-album-tags"></div>
                         </div>
                     </header>
                     <div class="iv-cards-sentinel"></div>
@@ -4434,6 +5009,7 @@
                             <button type="button" class="iv-chip" data-pick="view" aria-haspopup="menu" title="Visualização">${icon(ICONS.cards)}<span class="iv-chip-value">Cards</span>${icon(ICONS.chevronDown)}</button>
                             <button type="button" class="iv-chip" data-pick="group" aria-haspopup="menu">${icon(ICONS.groupBy)}<span class="iv-chip-label">Agrupar</span><span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>
                             <button type="button" class="iv-chip" data-pick="sort" aria-haspopup="menu">${icon(ICONS.sortBy)}<span class="iv-chip-label">Ordenar</span><span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>
+                            ${context.view === 'album' ? `<button type="button" class="iv-chip" data-pick="aspect" aria-haspopup="menu" title="Proporção das miniaturas">${icon(ICONS.gridSmall)}<span class="iv-chip-label">Proporção</span><span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>` : ''}
                             <button type="button" class="iv-action is-icon" data-action="search" title="Buscar no álbum" aria-label="Buscar no álbum">${icon(ICONS.search)}</button>
                             <span class="iv-cards-count"></span>
                             <label class="iv-searchbox">${icon(ICONS.search)}<input type="search" placeholder="Buscar por título, data ou local" aria-label="Buscar"><button type="button" class="iv-icon-button" data-action="search-close" title="Fechar busca" aria-label="Fechar busca">${icon(ICONS.close, 18)}</button></label>
@@ -4444,12 +5020,14 @@
                             <button type="button" class="iv-action" data-select="all">${icon(ICONS.check)}<span class="iv-action-label">Selecionar tudo</span></button>
                             <span class="iv-select-actions">
                                 <button type="button" class="iv-action is-icon" data-select="favorite"></button>
+                                <button type="button" class="iv-action is-icon" data-select="tags" title="Marcadores" aria-label="Marcadores">${icon(ICONS.bookmarkPlus)}</button>
                                 <button type="button" class="iv-action is-icon" data-select="album" title="Adicionar a um álbum" aria-label="Adicionar a um álbum">${icon(ICONS.albumAdd)}</button>
                                 ${context.albumId ? `<button type="button" class="iv-action is-icon" data-select="remove" title="Remover deste álbum" aria-label="Remover deste álbum">${icon(ICONS.albumRemove)}</button>` : ''}
                                 ${context.albumId ? `<button type="button" class="iv-action is-icon" data-select="cover" title="Definir como capa do álbum" aria-label="Definir como capa do álbum">${icon(ICONS.cover)}</button>` : ''}
                                 <button type="button" class="iv-action is-icon" data-select="download" title="Baixar" aria-label="Baixar">${icon(ICONS.download)}</button>
                                 <button type="button" class="iv-action is-icon" data-select="archive" title="Arquivar" aria-label="Arquivar">${icon(ICONS.archive)}</button>
-                                <button type="button" class="iv-action is-icon is-danger" data-select="trash" title="Mover para a lixeira" aria-label="Mover para a lixeira">${icon(ICONS.trash)}</button>
+                                <button type="button" class="iv-action is-icon" data-select="prefix" title="Adicionar prefixo" aria-label="Adicionar prefixo">${icon(ICONS.pencil)}</button>
+                                <button type="button" class="iv-action is-icon" data-select="bulk-edit" title="Editar no Immich" aria-label="Editar no Immich">${icon(ICONS.tune)}</button>
                             </span>
                         </div>
                         <div class="iv-cover-bar">
@@ -4489,6 +5067,7 @@
                 editing: false,
                 lastAsset: null,
                 selected: new Set(),
+                selectedItems: new Map(),
                 anchor: null,
                 pickingCover: false,
                 query: '',
@@ -4496,6 +5075,8 @@
                 searchTimer: 0,
                 isAlbum: Boolean(context.albumId),
                 type: context.view,
+                searchQuery: context.searchQuery ?? '',
+                page: 1,
             };
             scroller.addEventListener('scroll', () => renderMoreCards(view), { passive: true });
             root.querySelector('.iv-cards-bar').addEventListener('click', event => {
@@ -4510,6 +5091,22 @@
                 }
                 const control = event.target.closest('[data-pick], [data-action]');
                 if (control) barAction(view, control);
+            });
+            root.querySelector('.iv-cards-head').addEventListener('click', event => {
+                const remove = event.target.closest('[data-tag-remove]');
+                if (remove) saveAlbumTags(view, view.albumTags.filter(tag => tag !== remove.dataset.tagRemove));
+                if (event.target.closest('[data-tag-add]')) {
+                    getAlbumCatalog().then(albums => {
+                        const options = albumTagPickerOptions(albums, [view.albumId], 'add');
+                        return requestTagPicker({
+                            title: 'Tags do álbum', addOnly: true, allowCreate: true,
+                            tags: options.filter(option => !option.create).map(option => ({ id: option.name, name: option.name, checked: option.checked })),
+                            selected: view.albumTags,
+                        });
+                    }).then(result => {
+                        if (result) saveAlbumTags(view, uniqueAlbumTags([...view.albumTags, ...result.values.map(value => value.startsWith('new:') ? value.slice(4) : value)]));
+                    }).catch(error => { showToast('Não foi possível carregar as tags dos álbuns'); console.warn('[immich-player] album tag picker failed', error); });
+                }
             });
             bindSelection(view);
             const searchInput = root.querySelector('.iv-searchbox input');
@@ -4553,8 +5150,29 @@
             return view;
         }
 
+        const nativeAlbumTitleLocations = new WeakMap();
+
+        function attachNativeAlbumTitle(view) {
+            const title = document.querySelector('main textarea');
+            const target = view.root.querySelector('.iv-cards-head-text');
+            if (!title || !target || title.closest('#iv-cards')) return title;
+            nativeAlbumTitleLocations.set(title, { parent: title.parentElement, next: title.nextSibling });
+            title.classList.add('iv-cards-album-title');
+            target.prepend(title);
+            return title;
+        }
+
+        function restoreNativeAlbumTitle(view) {
+            const title = view.root.querySelector('.iv-cards-head-text')?.querySelector('.iv-cards-album-title');
+            const location = title && nativeAlbumTitleLocations.get(title);
+            if (!title || !location) return;
+            location.parent.insertBefore(title, location.next?.parentNode === location.parent ? location.next : null);
+            nativeAlbumTitleLocations.delete(title);
+        }
+
         async function startCards(view) {
             if (view.albumId) {
+                attachNativeAlbumTitle(view);
                 try {
                     renderCardsHead(view, await api(`/albums/${view.albumId}`));
                 } catch (error) {
@@ -4565,6 +5183,7 @@
         }
 
         function renderCardsHead(view, album) {
+            view.album = album;
             const head = view.root.querySelector('.iv-cards-head');
             const range = [album.startDate, album.endDate]
                 .map(value => formatDate(value, { dateStyle: 'medium', timeZone: 'UTC' }))
@@ -4577,8 +5196,36 @@
             }
             head.querySelector('.iv-cards-sub').textContent =
                 [[...new Set(range)].join(' – '), `${album.assetCount} itens`].filter(Boolean).join(' · ');
-            head.querySelector('.iv-cards-desc').textContent = album.description || '';
+            view.albumDescription = album.description || '';
+            view.albumTags = parseAlbumTags(view.albumDescription);
+            head.querySelector('.iv-cards-desc').textContent = view.albumDescription.split('\n').filter(line => !/^\[\[tags:.*\]\]$/.test(line)).join('\n');
+            const tags = head.querySelector('.iv-album-tags');
+            tags.replaceChildren(...view.albumTags.map(tag => {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'iv-chip';
+                chip.dataset.tagRemove = tag;
+                chip.textContent = `${tag} ×`;
+                return chip;
+            }));
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.className = 'iv-chip';
+            add.dataset.tagAdd = '';
+            add.textContent = '+ Tag';
+            tags.append(add);
             head.hidden = false;
+        }
+
+        async function saveAlbumTags(view, tags) {
+            const description = writeAlbumTags(view.albumDescription, tags);
+            try {
+                await api(`/albums/${view.albumId}`, { method: 'PATCH', body: { description } });
+                renderCardsHead(view, { ...view.album, description });
+            } catch (error) {
+                showToast('Não foi possível salvar as tags');
+                console.warn('[immich-player] album tags failed', error);
+            }
         }
 
         // Date and size orders come from the server page by page, as the list
@@ -4591,12 +5238,13 @@
             view.rendered = 0;
             view.cursor = null;
             view.complete = false;
+            view.page = 1;
             view.loading = false;
             view.group = null;
             view.groupTotals = new Map();
             const sort = state.cardSort;
-            view.streaming = !view.query && Boolean(SERVER_SORTS[sort]) &&
-                (state.cardGroup === 'none' || (DATE_GROUPS.includes(state.cardGroup) && sort.startsWith('date')));
+            view.streaming = view.type === 'search' || (!view.query && Boolean(SERVER_SORTS[sort]) &&
+                (state.cardGroup === 'none' || (DATE_GROUPS.includes(state.cardGroup) && sort.startsWith('date'))));
             view.body.replaceChildren();
             view.root.querySelector('.iv-cards-count').textContent = '';
             view.status.hidden = false;
@@ -4606,6 +5254,18 @@
         }
 
         async function fetchCardPage(view) {
+            if (view.type === 'search') {
+                const request = searchRequest(view.searchQuery, view.page);
+                const result = await api(request.path, request);
+                view.page = nextSearchPage(result);
+                view.complete = !view.page;
+                const items = searchResultItems(result).map(cardItem);
+                const groupOrder = groupComparator(state.cardGroup, state.cardSort);
+                const sorter = SORTERS[state.cardSort];
+                items.sort((a, b) => groupOrder(a, b) || sorter(a, b));
+                for (const item of items) view.byId.set(item.id, item);
+                return view.query ? items.filter(item => cardMatches(item, view.query)) : items;
+            }
             const [field, direction] = SERVER_SORTS[state.cardSort] ?? SERVER_SORTS['date-desc'];
             const result = await api('/search/metadata', {
                 method: 'POST',
@@ -4638,11 +5298,11 @@
                 fileName: asset.originalFileName ?? '',
                 text: exif.description?.trim() ?? '',
                 place: [exif.city, exif.country].filter(Boolean).join(', '),
-                size: exif.fileSizeInByte ?? 0,
+                size: exif.fileSizeInByte ?? null,
                 isFavorite: Boolean(asset.isFavorite),
                 thumbhash: asset.thumbhash ?? null,
                 // Very wide or tall pictures are capped so a row stays usable.
-                ratio: Math.min(3, Math.max(0.5, asset.width / asset.height || 16 / 9)),
+                ratio: asset.width > 0 && asset.height > 0 ? Math.min(3, Math.max(0.5, asset.width / asset.height)) : 1,
             };
         }
 
@@ -4817,7 +5477,8 @@
             link.draggable = false;
             link.dataset.id = item.id;
             link.dataset.sveltekitNoscroll = '';
-            link.style.setProperty('--r', String(item.ratio));
+            const ratio = state.cardAspectRatio === 'Original' ? itemThumbnailRatio(item) : CARD_ASPECT_VALUES[state.cardAspectRatio];
+            link.style.setProperty('--r', String(ratio));
 
             link.classList.toggle('is-selected', view.selected.has(item.id));
             const thumb = document.createElement('div');
@@ -4869,7 +5530,11 @@
             setTitleEditable(view, title);
             const meta = document.createElement('div');
             meta.className = 'iv-card-meta';
-            for (const text of [formatDate(item.takenAt, { dateStyle: 'medium', timeZone: 'UTC' }), relativeDate(item.takenAt)]) {
+            const row = state.cardLayouts[view.type] === 'list' ? listRowData(item) : null;
+            const metaParts = row
+                ? [formatDate(row.date, { dateStyle: 'medium', timeZone: 'UTC' }), row.duration ? formatDuration(item.duration) : '', row.size].filter(Boolean)
+                : [formatDate(item.takenAt, { dateStyle: 'medium', timeZone: 'UTC' }), relativeDate(item.takenAt)];
+            for (const text of metaParts) {
                 if (!text) continue;
                 const part = document.createElement('span');
                 part.textContent = text;
@@ -4880,7 +5545,8 @@
             if (item.place) {
                 const place = document.createElement('div');
                 place.className = 'iv-card-place';
-                place.textContent = item.place;
+            place.textContent = row ? row.title : item.place;
+            if (row) title.textContent = row.title;
                 link.append(place);
             }
             return link;
@@ -4899,18 +5565,18 @@
         //  confirmations still run. They are told apart by icon, which does
         //  not change with the interface language.
         // ---------------------------------------------------------------------
-        // Cards and grid are layouts of our view, so the grouping, order and
-        // actions stay; "immich" turns our view off for Immich's own grid.
+        // Our layouts share grouping, order and actions; "immich" restores
+        // Immich's own grid.
         const CARD_VIEW_TYPES = {
             cards: { label: 'Cards com título', short: 'Cards', icon: ICONS.cards },
             grid: { label: 'Grade', short: 'Grade', icon: ICONS.gridSmall },
+            list: { label: 'Lista', short: 'Lista', icon: ICONS.menu },
             immich: { label: 'Grade do Immich', short: 'Immich', icon: ICONS.grid },
         };
 
-        // Immich's own grid is offered only on the timeline, where it is the
-        // default.
+        // The native grid remains available in albums for native-only actions.
         function viewTypes(type) {
-            return Object.fromEntries(Object.entries(CARD_VIEW_TYPES).filter(([value]) => type !== 'album' || value !== 'immich'));
+            return CARD_VIEW_TYPES;
         }
 
         function viewType(type) {
@@ -4919,13 +5585,17 @@
 
         function setViewType(type, value) {
             const suffix = TYPE_SUFFIX[type];
+            const previousLayout = state.cardLayouts[type];
             state.cardViews[type] = value !== 'immich';
             setSetting(`cards${suffix}`, state.cardViews[type]);
             if (value !== 'immich') {
                 state.cardLayouts[type] = value;
                 setSetting(`cardsLayout${suffix}`, value);
             }
-            if (cards) syncCardsBar(cards);
+            if (cards) {
+                syncCardsBar(cards);
+                if (cards.type === type && value !== 'immich' && (previousLayout === 'list' || value === 'list')) reloadCards(cards);
+            }
             syncCards();
         }
         const ALBUM_ACTIONS = {
@@ -4938,6 +5608,10 @@
         const DELETE_ICON = 'M9,3V4H4V6H5V19';
         const COVER_PICK_ICON = 'M19,19H5V5H19M19,3H5';
         const NARROW = window.matchMedia('(max-width: 640px)');
+
+        function isAlbumDeleteEntry({ iconPath, albumRoute, menuKind }) {
+            return Boolean(albumRoute && menuKind === 'album-options' && iconPath.startsWith(DELETE_ICON));
+        }
 
         // Immich's album buttons by role, plus any we do not know, and the
         // items of its "Album options" menu.
@@ -4960,7 +5634,13 @@
             const items = options
                 ? [...document.getElementById(options.getAttribute('aria-controls'))?.querySelectorAll('[role="menuitem"]') ?? []]
                 : [];
-            return { known, others, items };
+            const albumRoute = /^\/albums\/[0-9a-f-]{36}\/?$/.test(location.pathname);
+            // Pair the album route with Immich's album-options control semantics;
+            // asset-selection menus use a different trigger and remain excluded.
+            const menuKind = albumRoute && /\b(?:album|álbum)\b/i.test(options?.getAttribute('aria-label') || options?.title || '')
+                ? 'album-options'
+                : 'asset-selection';
+            return { known, others, items, albumRoute, menuKind };
         }
 
         // Immich's own Back, hidden with its bar, decides where to go.
@@ -4998,12 +5678,27 @@
             const layout = state.cardLayouts[view.type];
             const type = CARD_VIEW_TYPES[layout];
             view.root.classList.toggle('is-grid', layout === 'grid');
+            view.root.classList.toggle('is-list', layout === 'list');
+            view.root.classList.toggle('is-original', state.cardAspectRatio === 'Original');
+            for (const item of view.root.querySelectorAll('.iv-card')) {
+                const asset = view.byId.get(item.dataset.id) ?? view.selectedItems.get(item.dataset.id);
+                item.style.setProperty('--r', String(state.cardAspectRatio === 'Original' ? itemThumbnailRatio(asset) : CARD_ASPECT_VALUES[state.cardAspectRatio]));
+            }
             const chip = bar.querySelector('[data-pick="view"]');
             chip.querySelector('svg').outerHTML = icon(type.icon);
             chip.querySelector('.iv-chip-value').textContent = type.short;
             chip.title = `Visualização: ${type.label}`;
             bar.querySelector('[data-pick="group"] .iv-chip-value').textContent = CARD_GROUPS[state.cardGroup];
             bar.querySelector('[data-pick="sort"] .iv-chip-value').textContent = CARD_SORTS[state.cardSort];
+            const aspectChip = bar.querySelector('[data-pick="aspect"] .iv-chip-value');
+            if (aspectChip) aspectChip.textContent = CARD_ASPECT_RATIOS[state.cardAspectRatio];
+            const columns = cardColumnValue(getSetting(view.type === 'album' ? 'albumCardColumns' : 'itemCardColumns', 'auto'));
+            view.root.dataset.columns = String(columns);
+            if (columns !== 'auto') view.root.style.setProperty('--iv-columns', String(columns));
+            const columnChip = bar.querySelector('[data-pick="columns"] .iv-chip-value');
+            if (columnChip) columnChip.textContent = columns === 'auto' ? 'Auto' : String(columns);
+            const cover = view.root.querySelector('.iv-cards-cover');
+            if (cover) cover.style.setProperty('--iv-cover-ratio', { square: '1', '3:4': '3 / 4', '2:3': '2 / 3', '9:16': '9 / 16', Original: 'auto' }[albumCoverAspectRatio]);
         }
 
         function setEditing(view, on) {
@@ -5032,13 +5727,50 @@
                 onClick: () => apply(value),
             }));
             switch (control.dataset.pick ?? control.dataset.action) {
-                case 'view':
-                    openPopup(control, choose(viewTypes(view.type), viewType(view.type), value => {
-                        setViewType(view.type, value);
-                        // The sidebar follows the album's layout.
-                        if (view.type === 'album') state.renderedAlbum = null;
-                    }));
+                case 'view': {
+                    const currentMode = viewType(view.type) === 'grid' ? 'cards' : viewType(view.type);
+                    const entries = [
+                        { heading: 'Modo', sectionKey: 'mode' },
+                        ...[['cards', 'Cards', ICONS.cards], ['list', 'Lista', ICONS.menu], ['immich', 'Immich', ICONS.grid]].map(([value, label, iconValue]) => ({
+                            label, icon: iconValue, checked: currentMode === value, group: 'mode', value, keepOpen: true,
+                            onClick: () => {
+                                setViewType(view.type, value);
+                                if (view.type === 'album') state.renderedAlbum = null;
+                            },
+                        })),
+                    ];
+                    const aspectOptions = view.type === 'album' ? ALBUM_COVER_ASPECT_RATIOS : CARD_ASPECT_RATIOS;
+                    const aspectValue = view.type === 'album' ? albumCoverAspectRatio : state.cardAspectRatio;
+                    const aspectGroup = view.type === 'album' ? 'aspect' : 'aspect';
+                    const aspectSectionTitle = view.type === 'album' ? 'Proporção da capa' : 'Proporção';
+                    entries.push({ heading: aspectSectionTitle, sectionKey: 'aspect', section: 'aspect', hidden: currentMode !== 'cards' });
+                    entries.push(...Object.entries(aspectOptions).map(([value, label]) => ({
+                        label, checked: aspectValue === value, group: aspectGroup, section: 'aspect', keepOpen: true, hidden: currentMode !== 'cards',
+                        onClick: () => {
+                            if (view.type === 'album') {
+                                albumCoverAspectRatio = value; setSetting('albumCoverAspectRatio', value);
+                                view.root.querySelector('.iv-cards-cover')?.style.setProperty('--iv-cover-ratio', { square: '1', '3:4': '3 / 4', '2:3': '2 / 3', '9:16': '9 / 16', Original: 'auto' }[value]);
+                            } else {
+                                state.cardAspectRatio = value; setSetting('cardsAspectRatio', value);
+                                syncCardsBar(view);
+                            }
+                        },
+                    })));
+                    entries.push({ heading: 'Colunas', sectionKey: 'columns', section: 'columns', hidden: currentMode !== 'cards' });
+                    const columnsKey = view.type === 'album' ? 'albumCardColumns' : 'itemCardColumns';
+                    const columnsValue = cardColumnValue(getSetting(columnsKey, 'auto'));
+                    entries.push(...[['auto', 'Auto'], ...Array.from({ length: 7 }, (_, i) => [String(i + 2), String(i + 2)])].map(([value, label]) => ({
+                        label, checked: String(columnsValue) === value, group: 'columns', section: 'columns', keepOpen: true, hidden: currentMode !== 'cards',
+                        onClick: () => {
+                            const valueToSave = value === 'auto' ? 'auto' : Number(value);
+                            setSetting(columnsKey, valueToSave);
+                            if (view.type === 'album') { albumCatalogRenderKey = ''; syncAlbumCatalog(); }
+                            else syncCardsBar(view);
+                        },
+                    })));
+                    openPopup(control, entries, { align: 'end' });
                     break;
+                }
                 case 'group':
                     openPopup(control, choose(CARD_GROUPS, state.cardGroup, value => {
                         state.cardGroup = value;
@@ -5055,6 +5787,26 @@
                         reloadCards(view);
                     }));
                     break;
+                case 'aspect':
+                    openPopup(control, choose(CARD_ASPECT_RATIOS, state.cardAspectRatio, value => {
+                        state.cardAspectRatio = value;
+                        setSetting('cardsAspectRatio', value);
+                        syncCardsBar(view);
+                    }));
+                    break;
+                case 'cover-aspect':
+                    openPopup(control, choose(ALBUM_COVER_ASPECT_RATIOS, albumCoverAspectRatio, value => {
+                        albumCoverAspectRatio = value; setSetting('albumCoverAspectRatio', value);
+                        if (view.isAlbum) { state.renderedAlbum = null; syncCards(); }
+                        syncCardsBar(view);
+                    }));
+                    break;
+                case 'columns': {
+                    const options = { auto: 'Auto', ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [String(i + 2), String(i + 2)])) };
+                    openPopup(control, choose(options, String(cardColumnValue(getSetting('itemCardColumns', 'auto'))), value => {
+                        setSetting('itemCardColumns', value === 'auto' ? 'auto' : Number(value)); syncCardsBar(view);
+                    })); break;
+                }
                 case 'back':
                     goBack();
                     break;
@@ -5083,7 +5835,7 @@
         function moreEntries(view) {
             const entries = [];
             const danger = [];
-            const { known, others, items } = view.isAlbum ? albumControls() : { known: {}, others: [], items: [] };
+            const { known, others, items, albumRoute, menuKind } = view.isAlbum ? albumControls() : { known: {}, others: [], items: [], albumRoute: false, menuKind: '' };
             // On a phone the bar has no room for them, so they lead the menu.
             const roles = NARROW.matches && !view.editing ? ['slideshow', 'share', 'add', 'download', 'map'] : ['add', 'download', 'map'];
             for (const role of roles) {
@@ -5104,13 +5856,22 @@
             });
             // Immich's own cover picker selects in its grid, which sits hidden
             // under the cards; ours picks from the cards.
-            const rest = [...others, ...items].map(source => {
+            const rest = [...others, ...items].filter(source => {
+                const path = source.querySelector('svg path')?.getAttribute('d') ?? '';
+                return !path.startsWith(DELETE_ICON);
+            }).map(source => {
                 const entry = sourceEntry(source);
                 const path = source.querySelector('svg path')?.getAttribute('d') ?? '';
                 return path.startsWith(COVER_PICK_ICON) ? { ...entry, onClick: () => pickCover(view, true) } : entry;
             });
             if (rest.length) entries.push('-');
             for (const entry of rest) (entry.danger ? danger : entries).push(entry);
+            const albumDelete = items.find(source => isAlbumDeleteEntry({
+                iconPath: source.querySelector('svg path')?.getAttribute('d') ?? '',
+                albumRoute,
+                menuKind,
+            }));
+            if (albumDelete) danger.push(sourceEntry(albumDelete));
             if (danger.length) entries.push('-', ...danger);
             return entries;
         }
@@ -5157,8 +5918,19 @@
                     }
                     continue;
                 }
+                if (entry.heading) {
+                    const heading = document.createElement('div');
+                    heading.className = 'iv-menu-heading';
+                    heading.textContent = entry.heading;
+                    heading.hidden = Boolean(entry.hidden);
+                    entry.element = heading;
+                    popup.append(heading);
+                    continue;
+                }
                 const item = document.createElement('button');
+                entry.element = item;
                 item.type = 'button';
+                item.hidden = Boolean(entry.hidden);
                 item.className = `iv-menu-entry${entry.danger ? ' is-danger' : ''}`;
                 const checkable = typeof entry.checked === 'boolean';
                 item.setAttribute('role', checkable ? 'menuitemradio' : 'menuitem');
@@ -5178,10 +5950,23 @@
                     item.append(check);
                 }
                 item.addEventListener('click', () => {
-                    closePopup();
-                    // After the popup is gone, so a dialog opened by Immich
-                    // gets the focus.
-                    setTimeout(entry.onClick);
+                    if (!entry.keepOpen) closePopup();
+                    setTimeout(() => {
+                        entry.onClick();
+                        if (entry.keepOpen && entry.group) {
+                            const showCardOptions = entry.group !== 'mode' || entry.value === 'cards';
+                            for (const sibling of entries) {
+                                if (sibling.group === entry.group) {
+                                    sibling.checked = sibling === entry;
+                                    sibling.element?.setAttribute('aria-checked', String(sibling.checked));
+                                }
+                                if (entry.group === 'mode' && ['aspect', 'columns'].includes(sibling.section ?? sibling.sectionKey)) {
+                                    sibling.hidden = !showCardOptions;
+                                    if (sibling.element) sibling.element.hidden = !showCardOptions;
+                                }
+                            }
+                        }
+                    });
                 });
                 popup.append(item);
             }
@@ -5518,16 +6303,16 @@
         // ---------------------------------------------------------------------
         function albumsControls() {
             const header = document.getElementById('user-page-header');
-            const controls = location.pathname === '/albums' ? header?.parentElement?.nextElementSibling : null;
-            if (!controls) return null;
-            const buttons = [...controls.querySelectorAll(':scope > button')];
-            const [expand, collapse] = controls.querySelectorAll(':scope > span button');
-            const [sort, group] = controls.querySelectorAll(':scope > div.relative > button');
+            if (location.pathname !== '/albums' || !header?.closest('main')) return null;
+            const controls = header.parentElement?.nextElementSibling ?? null;
+            const buttons = [...(controls?.querySelectorAll(':scope > button') ?? [])];
+            const [expand, collapse] = controls?.querySelectorAll(':scope > span button') ?? [];
+            const [sort, group] = controls?.querySelectorAll(':scope > div.relative > button') ?? [];
             return {
                 header,
                 controls,
-                filters: [...controls.querySelectorAll('fieldset label')],
-                search: controls.querySelector('input[type="text"]'),
+                filters: [...(controls?.querySelectorAll('fieldset label') ?? [])],
+                search: controls?.querySelector('input[type="text"]') ?? null,
                 create: buttons[0] ?? null,
                 view: buttons.length > 1 ? buttons[buttons.length - 1] : null,
                 sort,
@@ -5561,6 +6346,356 @@
 
         const albumsAsCovers = () => Boolean(document.querySelector('main [data-testid="album-card"]'));
 
+        let albumCatalogBusy = false;
+        let albumCatalogRefreshPending = false;
+        let albumCatalogRenderKey = '';
+        let albumCatalogSelection = new Set();
+        let albumCatalogAnchor = null;
+        let albumCatalogTags = getSetting('albumTagFilter', []);
+        let albumCatalogUntagged = Boolean(getSetting('albumUntagged', false));
+        let albumCatalogGrouped = Boolean(getSetting('albumGroupByTag', false));
+        const albumCatalogGroupOrders = (() => {
+            const saved = getSetting('albumGroupOrder', {});
+            return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+        })();
+        function albumCatalogGroupOrderFor(mode) {
+            const saved = albumCatalogGroupOrders[mode];
+            return ['az', 'za', 'newest', 'oldest'].includes(saved) ? saved : mode === 'year' ? 'newest' : 'az';
+        }
+        let albumCatalogSortBy = getSetting('albumSortBy', 'recent');
+        let albumCatalogSortOrder = getSetting('albumSortOrder', null);
+        let albumCatalogSortInitialized = false;
+        let albumCatalogUserIdPromise = null;
+        const albumCatalogDiagnostics = { taggedAlbums: 0 };
+        let albumCatalogView = albumCatalogViewValue(getSetting('albumView', 'cards'));
+        let albumCatalogEscapeBound = false;
+
+        function albumCatalogViewValue(value) {
+            return ['cards', 'list', 'immich'].includes(value) ? value : 'cards';
+        }
+
+        function albumCatalogViewLabel(value) {
+            return ({ cards: 'Cards', list: 'Lista', immich: 'Immich' })[albumCatalogViewValue(value)];
+        }
+
+        function albumCatalogDescription(description) {
+            return (description ?? '').split('\n').filter(line => !/^\[\[tags:.*\]\]$/.test(line)).join('\n').trim();
+        }
+
+        function albumCatalogRenderNeeded(previousKey, nextKey, hasContent) {
+            return previousKey !== nextKey || !hasContent;
+        }
+
+        function syncAlbumCatalogDiagnostics() {
+            const root = document.querySelector('.iv-album-catalog');
+            const html = document.documentElement;
+            if (!html) return;
+            html.dataset.ivScriptVersion = '2.6.0';
+            html.dataset.ivAlbumCatalogActive = String(location.pathname === '/albums' && Boolean(root && !root.hidden && html.classList.contains('iv-albums-custom')));
+            html.dataset.ivAlbumGrouping = albumCatalogGrouped ? 'tag' : 'none';
+            html.dataset.ivAlbumsWithTags = String(albumCatalogDiagnostics.taggedAlbums);
+            html.dataset.ivAlbumCheckboxes = String(root?.querySelectorAll('.iv-album-catalog-check').length ?? 0);
+            html.dataset.ivAlbumsSelected = String(albumCatalogSelection.size);
+        }
+
+        function albumNativeGrid() {
+            const main = document.querySelector('main');
+            const card = main?.querySelector('[data-testid="album-card"]');
+            const content = card?.closest('.immich-scrollbar') ?? [...(main?.children ?? [])].find(node => node.classList.contains('immich-scrollbar'));
+            if (content) content.classList.add('iv-album-grid-native');
+        }
+
+        function buildAlbumCatalog() {
+            const root = document.createElement('section');
+            root.className = 'iv-album-catalog';
+            root.dataset.rendered = 'false';
+            root.setAttribute('aria-label', 'Catálogo de álbuns');
+            root.innerHTML = `
+                <div class="iv-album-bulk" hidden>
+                    <button type="button" class="iv-action" data-ac="rename">Renomear</button>
+                    <button type="button" class="iv-action" data-ac="add-tags">Adicionar tags</button>
+                    <button type="button" class="iv-action" data-ac="remove-tags">Remover tags</button>
+                    <button type="button" class="iv-action is-danger" data-ac="delete">Excluir álbuns</button>
+                </div>
+                <div class="iv-album-catalog-content"></div>`;
+            root.addEventListener('click', event => {
+                const control = event.target.closest('[data-ac]');
+                if (control) { albumCatalogAction(root, control); return; }
+                const groupToggle = event.target.closest('[data-group-toggle]');
+                if (groupToggle) {
+                    const mode = groupToggle.dataset.groupMode;
+                    const key = groupToggle.dataset.groupKey;
+                    const collapsed = getSetting('albumCollapsedGroups', {});
+                    const next = albumCatalogToggleCollapsed(collapsed, mode, key);
+                    setSetting('albumCollapsedGroups', next);
+                    albumCatalogRenderKey = '';
+                    syncAlbumCatalog();
+                    return;
+                }
+                const check = event.target.closest('.iv-album-catalog-check');
+                const link = event.target.closest('.iv-album-catalog-card a');
+                if (!check && !link) return;
+                if (link && !albumCatalogSelection.size && !event.metaKey && !event.ctrlKey && !event.shiftKey) return;
+                event.preventDefault();
+                const id = check?.value ?? link.closest('.iv-album-catalog-card').querySelector('.iv-album-catalog-check').value;
+                const ids = [...root.querySelectorAll('.iv-album-catalog-check')].map(input => input.value);
+                const index = ids.indexOf(id);
+                if (event.shiftKey && albumCatalogAnchor && ids.includes(albumCatalogAnchor)) {
+                    const from = ids.indexOf(albumCatalogAnchor);
+                    for (const id of ids.slice(Math.min(from, index), Math.max(from, index) + 1)) albumCatalogSelection.add(id);
+                } else toggleAlbumCatalogSelection(albumCatalogSelection, id);
+                albumCatalogAnchor = id;
+                syncAlbumCatalogSelection(root);
+            });
+            if (!albumCatalogEscapeBound) {
+                document.addEventListener('keydown', event => {
+                    if (event.key !== 'Escape' || !albumCatalogSelection.size || albumCatalogView === 'immich') return;
+                    albumCatalogSelection.clear(); albumCatalogAnchor = null;
+                    const current = document.querySelector('.iv-album-catalog');
+                    if (current) syncAlbumCatalogSelection(current);
+                });
+                albumCatalogEscapeBound = true;
+            }
+            return root;
+        }
+
+        function toggleAlbumCatalogSelection(selection, id) {
+            if (selection.has(id)) selection.delete(id);
+            else selection.add(id);
+        }
+
+        function syncAlbumCatalogSelection(root) {
+            root.querySelectorAll('.iv-album-catalog-check').forEach(input => {
+                input.checked = albumCatalogSelection.has(input.value);
+                input.closest('.iv-album-catalog-card')?.classList.toggle('is-selected', input.checked);
+            });
+            const count = albumCatalogSelection.size;
+            root.querySelector('.iv-album-bulk').hidden = !count;
+            syncAlbumCatalogDiagnostics();
+        }
+
+        async function albumCatalogAction(root, control) {
+            const selected = [...albumCatalogSelection];
+            if (control.dataset.ac === 'select-all') {
+                root.querySelectorAll('.iv-album-catalog-check').forEach(input => albumCatalogSelection.add(input.value));
+                syncAlbumCatalogSelection(root);
+            } else if (control.dataset.ac === 'clear') {
+                albumCatalogSelection.clear(); albumCatalogAnchor = null; syncAlbumCatalogSelection(root);
+            } else if (control.dataset.ac === 'group') {
+                albumList = null; albumIndexAt = 0; albumCatalogGrouped = !albumCatalogGrouped;
+                setSetting('albumGroupByTag', albumCatalogGrouped);
+                if (albumCatalogBusy) albumCatalogRefreshPending = true;
+                else syncAlbumCatalog();
+                syncAlbumsBar();
+            } else if (control.dataset.ac === 'view' || control.dataset.ab === 'catalog-view') {
+                openPopup(control.anchor ?? control, [
+                    { label: 'Cards', checked: albumCatalogView === 'cards', onClick: () => setAlbumCatalogView('cards') },
+                    { label: 'Lista', checked: albumCatalogView === 'list', onClick: () => setAlbumCatalogView('list') },
+                    { label: 'Grade do Immich', checked: albumCatalogView === 'immich', onClick: () => setAlbumCatalogView('immich') },
+                ]);
+            } else if (control.dataset.ac === 'tags') {
+                const albums = await getAlbumCatalog();
+                const tags = uniqueAlbumTags(albums.flatMap(album => album.tags)).sort(compareText);
+                openPopup(control.anchor ?? control, [
+                    ...tags.map(tag => ({ label: tag, checked: albumCatalogTags.includes(tag), onClick: () => {
+                        albumCatalogTags = albumCatalogTags.includes(tag) ? albumCatalogTags.filter(value => value !== tag) : [...albumCatalogTags, tag];
+                        setSetting('albumTagFilter', albumCatalogTags); syncAlbumCatalog();
+                    } })),
+                    { label: 'Sem tags', checked: albumCatalogUntagged, onClick: () => {
+                        albumCatalogUntagged = !albumCatalogUntagged; setSetting('albumUntagged', albumCatalogUntagged); syncAlbumCatalog();
+                    } },
+                ]);
+            } else if (control.dataset.ac === 'rename') {
+                const albums = (await getAlbumCatalog()).filter(album => selected.includes(album.id));
+                const plan = await requestAlbumRename(albums);
+                if (!plan) return;
+                try {
+                    for (const entry of plan.updates) await patchAlbumName(entry.id, entry.name);
+                    albumList = null; albumCatalogRenderKey = ''; albumCatalogSelection = new Set(selected); syncAlbumCatalog();
+                    showToast(`${plan.updates.length} renomeados · ${plan.skipped} ignorados`);
+                } catch (error) { showToast('Não foi possível renomear todos os álbuns'); console.warn('[immich-player] album rename failed', error); }
+            } else if (['add-tags', 'remove-tags'].includes(control.dataset.ac)) {
+                const albums = await getAlbumCatalog();
+                const selectedAlbums = albums.filter(album => selected.includes(album.id));
+                const allTags = uniqueAlbumTags(albums.flatMap(album => album.tags)).sort(compareText);
+                const adding = control.dataset.ac === 'add-tags';
+                const options = albumTagPickerOptions(albums, selected, adding ? 'add' : 'remove');
+                const result = await requestTagPicker({
+                    title: adding ? 'Adicionar tags aos álbuns' : 'Remover tags dos álbuns',
+                    tags: options.filter(option => !option.create).map(option => ({ id: option.name, name: option.name, checked: option.checked, indeterminate: option.indeterminate, inSelection: selectedAlbums.some(album => album.tags.some(tag => tag.toLocaleLowerCase() === option.name.toLocaleLowerCase())) })),
+                    selected: options.filter(option => option.checked).map(option => option.name),
+                    removeOnly: !adding,
+                    allowCreate: adding,
+                });
+                if (result) await updateSelectedAlbumTags(selected, result.values.map(value => value.startsWith('new:') ? value.slice(4) : value), result.mode === 'add');
+            } else if (control.dataset.ac === 'delete') {
+                if (!confirm(`Excluir ${selected.length} ${selected.length === 1 ? 'álbum' : 'álbuns'}? Os itens de mídia não serão excluídos.`)) return;
+                try {
+                    for (const id of selected) {
+                        await api(`/albums/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                        albumCatalogSelection.delete(id);
+                    }
+                    albumList = null; albumCatalogRenderKey = ''; syncAlbumCatalog();
+                } catch (error) {
+                    albumList = null; albumCatalogRenderKey = ''; syncAlbumCatalog();
+                    showToast('Não foi possível excluir todos os álbuns');
+                    console.warn('[immich-player] album bulk delete failed', error);
+                }
+            }
+        }
+
+        function setAlbumCatalogView(value) {
+            albumCatalogView = albumCatalogViewValue(value); setSetting('albumView', albumCatalogView);
+            albumCatalogRenderKey = '';
+            const viewChip = document.querySelector('.iv-albums-bar [data-ab="view"]');
+            if (viewChip) viewChip.querySelector('.iv-chip-value').textContent = albumCatalogViewLabel(albumCatalogView);
+            const root = document.querySelector('.iv-album-catalog');
+            if (root) {
+                root.hidden = value === 'immich';
+                root.classList.toggle('is-list', value === 'list');
+            }
+            document.documentElement.classList.toggle('iv-albums-custom', value !== 'immich');
+            albumNativeGrid();
+            syncAlbumCatalog();
+        }
+
+        async function getAlbumCatalog() {
+            return [...(await albumIndex()).values()].map(album => ({ ...album, tags: parseAlbumTags(album.description) }));
+        }
+
+        async function getAlbumCatalogCurrentUserId() {
+            albumCatalogUserIdPromise ??= api('/users/me').then(user => user.id).catch(() => null);
+            return albumCatalogUserIdPromise;
+        }
+
+        async function updateSelectedAlbumTags(ids, tags, add) {
+            const albums = await getAlbumCatalog();
+            const byId = new Map(albums.map(album => [album.id, album]));
+            try {
+                for (const id of ids) {
+                    const album = byId.get(id);
+                    if (!album) continue;
+                    const next = add ? [...album.tags, ...tags] : album.tags.filter(tag => !tags.some(remove => remove.toLocaleLowerCase() === tag.toLocaleLowerCase()));
+                    await api(`/albums/${encodeURIComponent(id)}`, { method: 'PATCH', body: { description: writeAlbumTags(album.description, next) } });
+                }
+                albumList = null; albumCatalogRenderKey = ''; albumCatalogSelection = new Set(ids); syncAlbumCatalog();
+            } catch (error) {
+                albumList = null; albumCatalogRenderKey = ''; syncAlbumCatalog();
+                showToast('Não foi possível salvar todas as tags');
+                console.warn('[immich-player] album bulk tags failed', error);
+            }
+        }
+
+        async function syncAlbumCatalog() {
+            const parts = albumsControls();
+            if (!parts) {
+                document.querySelector('.iv-album-catalog')?.remove();
+                albumCatalogRenderKey = '';
+                document.documentElement.classList.remove('iv-albums-custom');
+                albumCatalogSelection.clear();
+                syncAlbumCatalogDiagnostics();
+                return;
+            }
+            albumNativeGrid();
+            let root = document.querySelector('.iv-album-catalog');
+            if (!root) root = buildAlbumCatalog();
+            const main = parts.header.closest('main');
+            if (root.parentElement !== main) main.append(root);
+            root.hidden = albumCatalogView === 'immich';
+            root.classList.toggle('is-list', albumCatalogView === 'list');
+            const columns = cardColumnValue(getSetting('albumCardColumns', 'auto'));
+            const effectiveColumns = albumCatalogColumnsAtWidth(columns, window.innerWidth);
+            root.dataset.columns = String(effectiveColumns);
+            if (effectiveColumns !== 'auto') root.style.setProperty('--iv-album-columns', String(effectiveColumns));
+            root.style.setProperty('--iv-cover-ratio', { square: '1', '3:4': '3 / 4', '2:3': '2 / 3', '9:16': '9 / 16', Original: 'auto' }[albumCoverAspectRatio]);
+            document.documentElement.classList.toggle('iv-albums-custom', albumCatalogView !== 'immich');
+            if (albumCatalogView === 'immich') { syncAlbumCatalogDiagnostics(); return; }
+            if (albumCatalogBusy) albumCatalogRefreshPending = true;
+            if (albumCatalogBusy) return;
+            albumCatalogBusy = true;
+            try {
+                const groupMode = albumCatalogGrouped ? 'tags' : albumCatalogGroupMode(parts.group?.textContent);
+                const sortLabel = parts.sort?.querySelector('p')?.textContent ?? parts.sort?.textContent ?? '';
+                albumCatalogSortBy = albumCatalogSortKey(sortLabel);
+                if (!albumCatalogSortInitialized) {
+                    if (!['asc', 'desc'].includes(albumCatalogSortOrder)) {
+                        albumCatalogSortOrder = albumCatalogSortOrderFromPath(parts.sort?.querySelector('svg path')?.getAttribute('d') ?? '');
+                    }
+                    albumCatalogSortInitialized = true;
+                }
+                const currentUserId = groupMode === 'owner' ? await getAlbumCatalogCurrentUserId() : null;
+                const albums = await getAlbumCatalog();
+                albumCatalogDiagnostics.taggedAlbums = albums.filter(album => album.tags.length > 0).length;
+                const selected = filterAlbumsByTags(albums, albumCatalogTags, albumCatalogUntagged);
+                const term = document.querySelector('.iv-albums-bar .iv-searchbox input')?.value.trim().toLocaleLowerCase() ?? '';
+                const filtered = selected.filter(album => !term || (album.albumName ?? '').toLocaleLowerCase().includes(term));
+                const collapsedGroups = getSetting('albumCollapsedGroups', {});
+                const groupOrder = albumCatalogGroupOrderFor(groupMode);
+                const renderKey = JSON.stringify([filtered.map(album => [album.id, album.albumName, album.description, album.assetCount]), [...albumCatalogSelection], albumCatalogTags, albumCatalogUntagged, groupMode, groupOrder, albumCatalogSortBy, albumCatalogSortOrder, collapsedGroups, albumCatalogView]);
+                if (!albumCatalogRenderNeeded(albumCatalogRenderKey, renderKey, root.dataset.rendered === 'true')) return;
+                const groups = albumCatalogSortGroups(albumCatalogGroupAlbums(filtered, groupMode, currentUserId), groupOrder, groupMode, currentUserId);
+                const content = root.querySelector('.iv-album-catalog-content');
+                content.replaceChildren();
+                for (const group of groups) {
+                    const albumsInGroup = albumCatalogSortAlbums(group.albums, albumCatalogSortBy, albumCatalogSortOrder);
+                    const isCollapsed = (collapsedGroups[groupMode] ?? []).includes(group.key);
+                    if (group.label) {
+                        const section = document.createElement('section');
+                        section.className = `iv-album-catalog-group${isCollapsed ? ' is-collapsed' : ''}`;
+                        const toggle = document.createElement('button');
+                        toggle.type = 'button'; toggle.className = 'iv-album-catalog-group-toggle'; toggle.dataset.groupToggle = 'true';
+                        toggle.dataset.groupMode = groupMode; toggle.dataset.groupKey = group.key;
+                        toggle.setAttribute('aria-expanded', String(!isCollapsed));
+                        toggle.innerHTML = `${icon(ICONS.chevronDown)}<span class="iv-album-catalog-group-title"></span><span class="iv-album-catalog-group-count"></span>`;
+                        toggle.querySelector('.iv-album-catalog-group-title').textContent = group.label;
+                        toggle.querySelector('.iv-album-catalog-group-count').textContent = `(${albumsInGroup.length} ${albumsInGroup.length === 1 ? 'álbum' : 'álbuns'})`;
+                        section.append(toggle);
+                        content.append(section);
+                    }
+                    const grid = document.createElement('div'); grid.className = 'iv-album-catalog-grid';
+                    if (isCollapsed) grid.hidden = true;
+                    for (const album of albumsInGroup) {
+                        const card = document.createElement('article'); card.className = `iv-album-catalog-card${albumCatalogSelection.has(album.id) ? ' is-selected' : ''}`;
+                        const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'iv-album-catalog-check'; check.value = album.id; check.checked = albumCatalogSelection.has(album.id); check.setAttribute('aria-label', `Selecionar ${album.albumName}`);
+                        const link = document.createElement('a'); link.href = `/albums/${album.id}`;
+                        const coverFrame = document.createElement('span'); coverFrame.className = 'iv-album-catalog-cover-frame';
+                        const cover = album.albumThumbnailAssetId ? document.createElement('img') : document.createElement('div');
+                        cover.className = `iv-album-catalog-cover${album.albumThumbnailAssetId ? '' : ' iv-album-catalog-placeholder'}`;
+                        if (album.albumThumbnailAssetId) {
+                            cover.alt = '';
+                            cover.src = `/api/assets/${album.albumThumbnailAssetId}/thumbnail?size=preview`;
+                        } else {
+                            cover.setAttribute('aria-hidden', 'true');
+                            cover.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5z"/><path d="M3 10h18"/></svg>';
+                        }
+                        coverFrame.append(cover);
+                        const info = document.createElement('div'); info.className = 'iv-album-catalog-info';
+                        const title = document.createElement('strong'); title.textContent = album.albumName || 'Sem nome';
+                        const range = [album.startDate, album.endDate].filter(Boolean).map(date => formatDate(date, { dateStyle: 'medium', timeZone: 'UTC' }));
+                        const meta = document.createElement('div'); meta.className = 'iv-album-catalog-meta'; meta.textContent = [plural(album.assetCount ?? 0, 'item', 'itens'), [...new Set(range)].join(' – ')].filter(Boolean).join(' · ');
+                        const descriptionText = albumCatalogDescription(album.description);
+                        const description = descriptionText ? document.createElement('div') : null;
+                        if (description) { description.className = 'iv-album-catalog-description'; description.textContent = descriptionText; }
+                        const chips = document.createElement('div'); chips.className = 'iv-album-tag-chips';
+                        album.tags.forEach(tag => { const chip = document.createElement('span'); chip.className = 'iv-chip'; chip.textContent = tag; chips.append(chip); });
+                        info.append(title, meta);
+                        if (description) info.append(description);
+                        info.append(chips); link.append(coverFrame, info); card.append(check, link); grid.append(card);
+                    }
+                    if (group.label) content.lastElementChild.append(grid);
+                    else content.append(grid);
+                }
+                albumCatalogRenderKey = renderKey;
+                root.dataset.rendered = 'true';
+                syncAlbumCatalogSelection(root);
+                syncAlbumCatalogDiagnostics();
+            } catch (error) { console.warn('[immich-player] album catalog failed', error); }
+            finally {
+                albumCatalogBusy = false;
+                if (albumCatalogRefreshPending) { albumCatalogRefreshPending = false; setTimeout(syncAlbumCatalog, 0); }
+            }
+        }
+
         function syncAlbumsBar() {
             const parts = albumsControls();
             let bar = document.querySelector('.iv-albums-bar');
@@ -5568,32 +6703,42 @@
             document.documentElement.classList.toggle('iv-sharing-page', location.pathname === '/sharing');
             if (!parts) {
                 if (location.pathname !== '/albums') bar?.remove();
+                syncAlbumCatalog();
                 return;
             }
-            parts.controls.classList.add('iv-out-of-sight');
-            if (!bar || bar.previousElementSibling !== parts.controls) {
+            parts.controls?.classList.add('iv-out-of-sight');
+            const toolbar = parts.header.parentElement.parentElement;
+            if (!bar || bar.parentElement !== toolbar) {
                 bar?.remove();
                 bar = buildAlbumsBar();
-                parts.controls.after(bar);
+                toolbar.append(bar);
             }
             const filter = parts.filters.find(label => document.getElementById(label.htmlFor)?.checked);
+            const groupMode = albumCatalogGrouped ? 'tags' : albumCatalogGroupMode(parts.group?.textContent);
             const values = {
                 filter: filter?.textContent.trim() ?? '',
-                group: parts.group?.textContent.trim() ?? '',
-                sort: parts.sort?.textContent.trim() ?? '',
-                view: albumsAsCovers() ? `Capas ${COVER_SIZES[prefs.albumCovers].toLowerCase()}` : 'Lista',
+                group: albumCatalogGroupChipLabel(albumCatalogGroupMode(parts.group?.textContent), albumCatalogGrouped),
+                sort: `${parts.sort?.textContent.trim() ?? ''} ${albumCatalogSortOrder === 'asc' ? '↑' : '↓'}`,
+                view: albumCatalogViewLabel(albumCatalogView),
+                'group-order': groupMode === 'year' ? (albumCatalogGroupOrderFor(groupMode) === 'oldest' ? 'Mais antigo' : 'Mais recente') : albumCatalogGroupOrderFor(groupMode) === 'za' ? 'Z–A' : 'A–Z',
             };
             for (const [key, value] of Object.entries(values)) {
                 const chip = bar.querySelector(`[data-ab="${key}"]`);
                 chip.hidden = !value;
                 const text = chip.querySelector('.iv-chip-value');
                 if (text.textContent !== value) text.textContent = value;
+                chip.title = value;
+                chip.setAttribute('aria-label', value);
             }
-            bar.querySelector('[data-ab="view"] svg').outerHTML = icon(albumsAsCovers() ? ICONS.gridSmall : ICONS.cards);
+            bar.querySelector('[data-ab="view"] svg').outerHTML = icon(albumCatalogView === 'immich' ? ICONS.gridSmall : ICONS.cards);
+            syncAlbumCatalogDiagnostics();
             bar.querySelector('[data-ab="create"]').hidden = !parts.create;
             const label = bar.querySelector('[data-ab="create"] .iv-action-label');
             const createText = parts.create?.textContent.trim() ?? '';
             if (createText && label.textContent !== createText) label.textContent = createText;
+            bar.querySelector('[data-ab="create"]').title = createText || 'Create album';
+            bar.querySelector('[data-ab="create"]').setAttribute('aria-label', createText || 'Create album');
+            syncAlbumCatalog();
         }
 
         function buildAlbumsBar() {
@@ -5605,6 +6750,7 @@
                     <button type="button" class="iv-chip" data-ab="group" aria-haspopup="menu" title="Agrupar">${icon(ICONS.groupBy)}<span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>
                     <button type="button" class="iv-chip" data-ab="sort" aria-haspopup="menu" title="Ordenar">${icon(ICONS.sortBy)}<span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>
                     <button type="button" class="iv-chip" data-ab="view" aria-haspopup="menu" title="Visualização">${icon(ICONS.gridSmall)}<span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>
+                    <button type="button" class="iv-chip" data-ab="group-order" aria-haspopup="menu" title="Ordem dos grupos">${icon(ICONS.groupBy)}<span class="iv-chip-value"></span>${icon(ICONS.chevronDown)}</button>
                 </div>
                 <button type="button" class="iv-action is-icon" data-ab="search" title="Pesquisar álbuns" aria-label="Pesquisar álbuns">${icon(ICONS.search)}</button>
                 <label class="iv-searchbox">${icon(ICONS.search)}<input type="search" placeholder="Pesquisar álbuns" aria-label="Pesquisar álbuns"><button type="button" class="iv-icon-button" data-ab="search-close" title="Fechar pesquisa" aria-label="Fechar pesquisa">${icon(ICONS.close, 18)}</button></label>
@@ -5629,7 +6775,7 @@
                     albumsBarAction(control);
                 }
             });
-            input.addEventListener('input', () => forwardSearch(input.value));
+            input.addEventListener('input', () => { forwardSearch(input.value); syncAlbumCatalog(); });
             input.addEventListener('keydown', event => {
                 event.stopPropagation();
                 if (event.key === 'Escape') closeSearch();
@@ -5655,14 +6801,20 @@
             const done = () => setTimeout(syncAlbumsBar, 50);
             switch (control.dataset.ab) {
                 case 'filter':
-                    openPopup(control, parts.filters.map(label => ({
+                    openPopup(control, [
+                        ...parts.filters.map(label => ({
                         label: label.textContent.trim(),
                         checked: Boolean(document.getElementById(label.htmlFor)?.checked),
                         onClick: () => {
                             label.click();
                             done();
                         },
-                    })));
+                        })),
+                        '-',
+                        { label: `Filtrar por tags${albumCatalogTags.length || albumCatalogUntagged ? ` (${albumCatalogTags.length + Number(albumCatalogUntagged)})` : ''}…`, onClick: () => albumCatalogAction(document.querySelector('.iv-album-catalog'), { dataset: { ac: 'tags' }, anchor: control }) },
+                        { label: 'Selecionar todos os álbuns', onClick: () => albumCatalogAction(document.querySelector('.iv-album-catalog'), { dataset: { ac: 'select-all' } }) },
+                        { label: 'Limpar seleção de álbuns', onClick: () => albumCatalogAction(document.querySelector('.iv-album-catalog'), { dataset: { ac: 'clear' } }) },
+                    ]);
                     break;
                 case 'group':
                 case 'sort': {
@@ -5670,10 +6822,24 @@
                     if (!button) return;
                     const options = await readDropdown(button);
                     const entries = options.map(option => ({
-                        label: control.dataset.ab === 'sort' && option.checked ? `${option.label} (inverter)` : option.label,
-                        checked: option.checked,
+                        label: control.dataset.ab === 'sort' && option.checked ? `${option.label} ${albumCatalogSortOrder === 'asc' ? '↑' : '↓'} (inverter)` : option.label,
+                        checked: control.dataset.ab === 'group' && albumCatalogGrouped ? false : option.checked,
                         onClick: async () => {
+                            if (control.dataset.ab === 'sort' && option.checked) {
+                                albumCatalogSortOrder = albumCatalogToggleSortOrder(albumCatalogSortOrder, value => setSetting('albumSortOrder', value));
+                                albumCatalogRenderKey = '';
+                                syncAlbumCatalog();
+                                done();
+                                return;
+                            }
                             await chooseDropdown(button, option.label);
+                            if (control.dataset.ab === 'group') {
+                                const choice = albumCatalogGroupChoice(albumCatalogGroupMode(option.label));
+                                albumCatalogGrouped = choice.tags;
+                                setSetting('albumGroupByTag', false);
+                                albumCatalogRenderKey = '';
+                                syncAlbumCatalog();
+                            }
                             done();
                         },
                     }));
@@ -5682,25 +6848,59 @@
                             { label: 'Expandir todos os grupos', icon: ICONS.chevronDown, onClick: () => parts.expand.click() },
                             { label: 'Recolher todos os grupos', icon: ICONS.chevronDown, onClick: () => parts.collapse.click() });
                     }
+                    if (control.dataset.ab === 'group') entries.push('-', {
+                        label: 'Group by tag', checked: albumCatalogGrouped,
+                        onClick: async () => {
+                            const choice = albumCatalogGroupChoice('tags');
+                            await chooseDropdown(button, [...options].find(option => albumCatalogGroupMode(option.label) === 'none')?.label ?? 'None');
+                            albumCatalogGrouped = choice.tags;
+                            setSetting('albumGroupByTag', true);
+                            albumCatalogRenderKey = '';
+                            syncAlbumCatalog();
+                            done();
+                        },
+                    });
                     openPopup(control, entries);
                     break;
                 }
                 case 'view': {
-                    const covers = albumsAsCovers();
-                    const pick = value => {
-                        if ((value === 'list') === covers) parts.view?.click();
-                        if (value !== 'list') setPref('albumCovers', value);
-                        done();
-                    };
-                    openPopup(control, [
-                        ...Object.entries(COVER_SIZES).map(([size, label]) => ({
-                            label: `Capas ${label.toLowerCase()}`,
-                            icon: ICONS.gridSmall,
-                            checked: covers && prefs.albumCovers === size,
-                            onClick: () => pick(size),
+                    const entries = [
+                        { heading: 'Modo', sectionKey: 'mode' },
+                        ...['cards', 'list', 'immich'].map(value => ({
+                            label: albumCatalogViewLabel(value), icon: value === 'immich' ? ICONS.gridSmall : ICONS.cards,
+                            checked: albumCatalogView === value, group: 'mode', value, keepOpen: true,
+                            onClick: () => setAlbumCatalogView(value),
                         })),
-                        { label: 'Lista', icon: ICONS.cards, checked: !covers, onClick: () => pick('list') },
-                    ]);
+                        { heading: 'Proporção da capa', sectionKey: 'aspect', section: 'aspect', hidden: albumCatalogView !== 'cards' },
+                        ...Object.entries(ALBUM_COVER_ASPECT_RATIOS).map(([value, label]) => ({
+                            label, checked: albumCoverAspectRatio === value, group: 'aspect', section: 'aspect', keepOpen: true, hidden: albumCatalogView !== 'cards',
+                            onClick: () => { albumCoverAspectRatio = value; setSetting('albumCoverAspectRatio', value); albumCatalogRenderKey = ''; syncAlbumCatalog(); },
+                        })),
+                        { heading: 'Colunas', sectionKey: 'columns', section: 'columns', hidden: albumCatalogView !== 'cards' },
+                        ...[['auto', 'Auto'], ...Array.from({ length: 7 }, (_, i) => [String(i + 2), String(i + 2)])].map(([value, label]) => ({
+                            label, checked: String(cardColumnValue(getSetting('albumCardColumns', 'auto'))) === value, group: 'columns', section: 'columns', keepOpen: true, hidden: albumCatalogView !== 'cards',
+                            onClick: () => chooseAlbumColumns(value === 'auto' ? 'auto' : Number(value)),
+                        })),
+                    ];
+                    openPopup(control, entries);
+                    break;
+                }
+                case 'group-order': {
+                    const mode = albumCatalogGrouped ? 'tags' : albumCatalogGroupMode(parts.group?.textContent);
+                    const choices = mode === 'year'
+                        ? [['newest', 'Ano: mais recente primeiro'], ['oldest', 'Ano: mais antigo primeiro']]
+                        : [['az', 'A–Z'], ['za', 'Z–A']];
+                    openPopup(control, choices.map(([value, label]) => ({
+                        label,
+                        checked: albumCatalogGroupOrderFor(mode) === value,
+                        onClick: () => {
+                            albumCatalogGroupOrders[mode] = value;
+                            setSetting('albumGroupOrder', albumCatalogGroupOrders);
+                            albumCatalogRenderKey = '';
+                            syncAlbumCatalog();
+                            done();
+                        },
+                    })));
                     break;
                 }
                 case 'create':
@@ -5708,6 +6908,8 @@
                     break;
             }
         }
+
+        function chooseAlbumColumns(value) { setSetting('albumCardColumns', value); albumCatalogRenderKey = ''; syncAlbumCatalog(); }
 
         // ---------------------------------------------------------------------
         //  Settings dialog, opened from Immich's account menu, and a first-run
@@ -6389,7 +7591,6 @@
 
         function pickCover(view, on) {
             view.pickingCover = on;
-            if (on) clearSelection(view);
             view.root.classList.toggle('is-picking-cover', on);
         }
 
@@ -6398,11 +7599,16 @@
             const from = ids.indexOf(view.anchor);
             const to = ids.indexOf(id);
             if (range && from >= 0 && to >= 0) {
-                for (const each of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) view.selected.add(each);
+                for (const each of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+                    view.selected.add(each);
+                    view.selectedItems.set(each, view.byId.get(each));
+                }
             } else if (view.selected.has(id)) {
                 view.selected.delete(id);
+                view.selectedItems.delete(id);
             } else {
                 view.selected.add(id);
+                view.selectedItems.set(id, view.byId.get(id));
             }
             view.anchor = id;
             syncSelection(view);
@@ -6410,6 +7616,7 @@
 
         function clearSelection(view) {
             view.selected.clear();
+            view.selectedItems.clear();
             view.anchor = null;
             syncSelection(view);
         }
@@ -6424,7 +7631,7 @@
             const cover = view.root.querySelector('[data-select="cover"]');
             if (cover) cover.hidden = count !== 1;
             const favorite = view.root.querySelector('[data-select="favorite"]');
-            const unfavorite = count > 0 && [...view.selected].every(id => view.byId.get(id)?.isFavorite);
+            const unfavorite = count > 0 && [...view.selected].every(id => (view.byId.get(id) ?? view.selectedItems.get(id))?.isFavorite);
             const label = unfavorite ? 'Remover dos favoritos' : 'Favoritar';
             favorite.innerHTML = icon(unfavorite ? ICONS.heart : ICONS.heartOutline);
             favorite.title = label;
@@ -6438,7 +7645,10 @@
                     clearSelection(view);
                     break;
                 case 'all':
-                    for (const item of view.items) view.selected.add(item.id);
+                    for (const item of view.items) {
+                        view.selected.add(item.id);
+                        view.selectedItems.set(item.id, item);
+                    }
                     syncSelection(view);
                     break;
                 case 'album':
@@ -6446,10 +7656,15 @@
                     break;
                 case 'cover': {
                     const item = view.byId.get(ids[0]);
-                    clearSelection(view);
                     if (item) setAlbumCover(view, item);
                     break;
                 }
+                case 'bulk-edit':
+                    openNativeBulkEdits(view, control);
+                    break;
+                case 'tags':
+                    runAction(view, 'tags', [...view.selected]);
+                    break;
                 default:
                     runAction(view, control.dataset.select, ids);
             }
@@ -6477,8 +7692,70 @@
                 '-',
                 ...(view.albumId ? [{ label: 'Remover deste álbum', icon: ICONS.albumRemove, onClick: () => runAction(view, 'remove', ids) }] : []),
                 { label: 'Arquivar', icon: ICONS.archive, onClick: () => runAction(view, 'archive', ids) },
-                { label: 'Mover para a lixeira', icon: ICONS.trash, danger: true, onClick: () => runAction(view, 'trash', ids) },
             ], { align: 'end' });
+        }
+
+        async function openNativeBulkEdits(view, anchor) {
+            const ids = [...view.selected];
+            if (!ids.length) return;
+            const tiles = ids.map(id => {
+                const selector = CSS.escape(id);
+                return document.querySelector(`[data-asset-id="${selector}"]`)
+                    ?? document.querySelector(`[data-thumbnail-focus-container][data-asset="${selector}"]`)?.parentElement;
+            });
+            if (tiles.some(tile => !tile)) {
+                showToast('Alguns itens ainda não estão carregados na grade nativa');
+                return;
+            }
+            for (const tile of tiles) {
+                let checkbox = tile.querySelector('[role="checkbox"]');
+                if (!checkbox) {
+                    const focusable = tile.querySelector('[data-thumbnail-focus-container]');
+                    // Immich only mounts its selection control after the tile
+                    // receives focus or a real pointer hover. Focusing also
+                    // works for tiles that are outside the current pointer.
+                    focusable?.focus({ preventScroll: true });
+                    await nextFrame();
+                    checkbox = tile.querySelector('[role="checkbox"]');
+                }
+                if (!checkbox) {
+                    const focusable = tile.querySelector('[data-thumbnail-focus-container]');
+                    focusable?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+                    focusable?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                    await nextFrame();
+                    checkbox = tile.querySelector('[role="checkbox"]');
+                }
+                if (!checkbox) {
+                    showToast('A seleção nativa de um item não está disponível');
+                    return;
+                }
+                if (checkbox.getAttribute('aria-checked') !== 'true') checkbox.click();
+            }
+            await nextFrame();
+            const menu = [...document.querySelectorAll('button[aria-haspopup]')].find(button =>
+                (button.getAttribute('aria-label') || button.title || button.textContent).trim() === 'Menu');
+            if (!menu) {
+                showToast('O menu nativo de edição não está disponível');
+                return;
+            }
+            menu.click();
+            await nextFrame();
+            const labels = ['Alterar data', 'Alterar descrição', 'Alterar localização'];
+            const source = labels.map(label => ({ label, button: [...document.querySelectorAll('[role="menuitem"]')].find(item => normalize(item.textContent).includes(normalize(label))) })).filter(item => item.button);
+            menu.click();
+            if (!source.length) {
+                showToast('Nenhuma edição em massa nativa disponível');
+                return;
+            }
+            openPopup(anchor, source.map(({ label }) => ({
+                label,
+                onClick: async () => {
+                    closePopup();
+                    menu.click();
+                    await nextFrame();
+                    [...document.querySelectorAll('[role="menuitem"]')].find(item => normalize(item.textContent).includes(normalize(label)))?.click();
+                },
+            })), { align: 'end' });
         }
 
         // In the cards the title is edited in place; the grid has no titles
@@ -6502,11 +7779,40 @@
         const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
         async function runAction(view, action, ids) {
-            const items = ids.map(id => view.byId.get(id)).filter(Boolean);
+            const items = ids.map(id => view.byId.get(id) ?? view.selectedItems.get(id)).filter(Boolean);
             if (!items.length) return;
             const what = plural(items.length, 'item', 'itens');
             try {
                 switch (action) {
+                    case 'tags': {
+                        const plan = await requestAssetTags(items);
+                        if (!plan) return;
+                        const ids = items.map(item => item.id);
+                        if (plan.mode === 'add') {
+                            const request = addAssetTagsRequest(ids, plan.tagIds);
+                            await api(request.path, { method: request.method, body: request.body });
+                        } else {
+                            for (const tagId of plan.tagIds) {
+                                const request = removeAssetTagsRequest(tagId, ids);
+                                await api(request.path, { method: request.method, body: request.body });
+                            }
+                        }
+                        showToast(`Marcadores ${plan.mode === 'add' ? 'adicionados' : 'removidos'}`);
+                        break;
+                    }
+                    case 'prefix': {
+                        const plan = await requestPrefix(items);
+                        if (!plan) return;
+                        for (const update of plan.updates) {
+                            const item = items.find(entry => entry.id === update.id);
+                            const description = update.name === withoutExtension(item.fileName) ? '' : update.name;
+                            await api(`/assets/${item.id}`, { method: 'PUT', body: { description } });
+                            item.text = description;
+                        }
+                        reloadCards(view);
+                        showToast(`${plan.updates.length} renomeados; ${plan.skipped} ignorados`);
+                        break;
+                    }
                     case 'favorite': {
                         const on = !items.every(item => item.isFavorite);
                         await api('/assets', { method: 'PUT', body: { ids, isFavorite: on } });
@@ -6533,14 +7839,8 @@
                         if (!view.isAlbum) dropCards(view, ids);
                         showToast(`${what} arquivado${items.length === 1 ? '' : 's'}`);
                         break;
-                    case 'trash':
-                        if (!confirm(`Mover ${what} para a lixeira?`)) return;
-                        await api('/assets', { method: 'DELETE', body: { ids } });
-                        dropCards(view, ids);
-                        showToast(`${what} na lixeira`);
-                        break;
                 }
-                clearSelection(view);
+                syncSelection(view);
             } catch (error) {
                 showToast('Não foi possível concluir a ação');
                 console.warn('[immich-player] action failed', action, error);
@@ -6563,20 +7863,59 @@
 
         let albumList = null;
 
+        function createAlbumRequest(name) {
+            const albumName = name.trim();
+            if (!albumName) throw new Error('Album name is required');
+            return { method: 'POST', body: { albumName } };
+        }
+
+        function addAssetsToAlbumRequest(albumId, ids) {
+            if (typeof albumId !== 'string' || !albumId.trim()) throw new Error('Album ID is required');
+            if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) {
+                throw new Error('Selected asset IDs are required');
+            }
+            return {
+                path: `/albums/${encodeURIComponent(albumId)}/assets`,
+                method: 'PUT',
+                body: { ids: [...ids] },
+            };
+        }
+
         async function pickAlbum(view, ids, anchor) {
             try {
                 albumList ??= api('/albums');
                 const albums = (await albumList)
                     .filter(album => album.id !== view.albumId)
                     .sort((a, b) => compareText(b.updatedAt ?? '', a.updatedAt ?? ''));
-                openPopup(anchor, albums.map(album => ({
-                    label: album.albumName || 'Sem nome',
-                    onClick: () => addToAlbum(view, album, ids),
-                })), { align: 'end', search: true });
+                openPopup(anchor, [
+                    { label: 'Criar novo álbum…', icon: ICONS.albumAdd, onClick: () => createAlbum(view, ids) },
+                    ...albums.map(album => ({
+                        label: album.albumName || 'Sem nome',
+                        onClick: () => addToAlbum(view, album, ids),
+                    })),
+                ], { align: 'end', search: true });
             } catch (error) {
                 albumList = null;
                 showToast('Não foi possível ler os álbuns');
                 console.warn('[immich-player] albums failed', error);
+            }
+        }
+
+        async function createAlbum(view, ids) {
+            const name = prompt('Nome do álbum');
+            if (name === null) return;
+            let album;
+            try {
+                album = await api('/albums', createAlbumRequest(name));
+                const request = addAssetsToAlbumRequest(album.id, ids);
+                await api(request.path, request);
+                state.albums.delete(album.id);
+                albumList = null;
+                showToast(`${plural(ids.length, 'item adicionado', 'itens adicionados')} a “${album.albumName}”`);
+            } catch (error) {
+                albumList = null;
+                showToast('Não foi possível criar o álbum ou adicionar os itens');
+                console.warn('[immich-player] create album failed', error);
             }
         }
 
@@ -6589,7 +7928,6 @@
                 showToast(added
                     ? `${plural(added, 'item adicionado', 'itens adicionados')} a “${album.albumName}”`
                     : `Já estava${ids.length === 1 ? '' : 'm'} em “${album.albumName}”`);
-                clearSelection(view);
             } catch (error) {
                 showToast('Não foi possível adicionar ao álbum');
                 console.warn('[immich-player] add to album failed', error);
@@ -6656,7 +7994,6 @@
             for (const id of ids) {
                 view.root.querySelector(`.iv-card[data-id="${id}"]`)?.remove();
                 view.byId.delete(id);
-                view.selected.delete(id);
             }
             for (const section of view.body.querySelectorAll('.iv-cards-month')) {
                 const shown = section.querySelectorAll('.iv-card').length;
