@@ -135,7 +135,7 @@ Moves Twitch's top bar into the sidebar and adds a channel tab bar plus a YouTub
 <td align="center" width="96"><img src="https://cdn.simpleicons.org/x/000000/ffffff" width="48" height="48" alt="X"></td>
 <td>
 
-### X (Twitter) — Control Panel, Wide Layout & Age Bypass <img src="https://img.shields.io/badge/v3.13.0-555?style=flat-square" alt="v3.13.0">
+### X (Twitter) — Control Panel, Wide Layout & Age Bypass <img src="https://img.shields.io/badge/v4.0.0-555?style=flat-square" alt="v4.0.0">
 
 <sub>x.com · twitter.com</sub>
 

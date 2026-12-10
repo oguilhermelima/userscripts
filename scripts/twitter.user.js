@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         X (Twitter) — Control Panel, Wide Layout & Age Bypass
 // @namespace    x-declutter-wide
-// @version      3.13.0
+// @version      4.0.0
 // @author       oguilhermelima
 // @description  X/Twitter control panel for a wider layout, decluttered sidebars, live preferences, and sensitive-content handling.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @run-at       document-start
 // @grant        GM_addStyle
+// @grant        GM_setClipboard
 // @grant        unsafeWindow
 // ==/UserScript==
 // NOTE: precisa de unsafeWindow (NÃO @grant none). A CSP do X (script-src 'nonce-...')
@@ -17,10 +18,21 @@
 // página (no Firefox a escrita vira "expando" invisível pro Xray): reescrevemos a STRING da
 // resposta e, no fetch, devolvemos um Response NOVO da própria página com o corpo já corrigido.
 
-(function () {
+((start) => {
     "use strict";
 
-    if (window.top !== window.self) return;   // ignore embedded iframes (platform.*)
+    if (window.top !== window.self) return;
+    if (document.documentElement) start();
+    else {
+        const observer = new MutationObserver(() => {
+            if (!document.documentElement) return;
+            observer.disconnect();
+            start();
+        });
+        observer.observe(document, { childList: true });
+    }
+})(function () {
+    "use strict";
 
     // ---- tiny helpers ---------------------------------------------------- //
     const addStyle = (css) => {
@@ -29,7 +41,6 @@
         s.textContent = css;
         (document.head || document.documentElement).appendChild(s);
     };
-    const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
     const el = (tag, props = {}, ...kids) => {
         const n = document.createElement(tag);
         for (const [k, v] of Object.entries(props)) {
@@ -47,16 +58,13 @@
     // Material gear glyph (filled — reads correctly inside X's fill:currentColor svgs).
     const GEAR = '<g><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84a.484.484 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.488.488 0 0 0-.59.22L2.74 8.87a.49.49 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"></path></g>';
 
-    // Ícones do rail de categorias do painel — ordem = ordem de GROUPS (Layout, Mídia, Sidebar esq.,
-    // Sidebar dir., Timeline, Compartilhar, Conteúdo). Cada um é o `d` de um <path> 24x24.
+    // Category icons follow the order in GROUPS.
     const ICONS = [
-        "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm2 0v14h6V5H5zm8 0v14h6V5h-6z",   // Layout (colunas)
-        "M8 5v14l11-7z",                                                                                          // Mídia (play)
-        "M3 4h18v16H3V4zm2 2v12h5V6H5z",                                                                          // Sidebar esquerda
-        "M3 4h18v16H3V4zm16 2h-5v12h5V6z",                                                                        // Sidebar direita
-        "M3 5h18v2H3V5zm0 6h18v2H3v-2zm0 6h12v2H3v-2z",                                                           // Timeline (lista)
-        "M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.66 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z",  // Compartilhar
-        "M12 2l8 3v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V5l8-3z",                                                   // Conteúdo (escudo)
+        "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm2 0v14h6V5H5zm8 0v14h6V5h-6z",
+        "M3 5h18v2H3V5zm0 6h18v2H3v-2zm0 6h12v2H3v-2z",
+        "M3 4h18v16H3V4zm2 2v12h5V6H5z",
+        "M3 4h18v16H3V4zm16 2h-5v12h5V6z",
+        "M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.66 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z",
     ];
 
     // ===================================================================== //
@@ -64,66 +72,76 @@
     // ===================================================================== //
     // `hide:true` items map to an html.tw-<key> class that gates a CSS rule below.
     const GROUPS = [
-        { title: "Layout", items: [
-            { key: "wide",        label: "Largura ampla",            type: "toggle", def: false },
+        { title: "Conteúdo", items: [
+            { heading: "Layout e fonte", key: "wide",        label: "Largura ampla", description: "Expande a área de leitura quando há espaço na janela.",            type: "toggle", def: false },
             // px da COLUNA DE LEITURA, não % da tela: 80% quer dizer coisas opostas num 14" e num
             // 32", enquanto "700px de timeline" quer dizer a mesma coisa nos dois. perScreen: o
             // valor é guardado por monitor (settings.screens), então ajustar no notebook não mexe
             // no que ficou bom no monitor grande.
-            { key: "centerW",     label: "Coluna central (px)",      type: "slider", min: 500, max: 1800, step: 20, def: 700, dep: "wide", perScreen: true },
-            { key: "centerFont",  label: "Ampliar conteúdo central",  type: "toggle", def: false },
-            { key: "centerScale", label: "Tamanho central (%)",       type: "slider", min: 100, max: 160, def: 120, dep: "centerFont" },
+            { key: "centerW",     label: "Largura máxima central (px)", description: "Define o limite da coluna de leitura neste monitor.", type: "slider", min: 500, max: 1800, step: 20, def: 700, dep: "wide", perScreen: true },
+            { key: "centerFont",  label: "Ampliar conteúdo central", description: "Aumenta o texto e os ícones da área de leitura.",  type: "toggle", def: false },
+            { key: "centerScale", label: "Tamanho central (%)", description: "Ajusta a ampliação da área de leitura.",       type: "slider", min: 100, max: 160, def: 120, dep: "centerFont" },
+            { heading: "Contadores e botões", key: "hideViews",       label: "Esconder contador de views", description: "Oculta o número de visualizações nos posts.",   type: "toggle", def: false, hide: true },
+            { key: "hideCounts",      label: "Esconder contadores (resp/RT/like)", description: "Oculta os números junto aos botões de resposta, repost e curtida.", type: "toggle", def: false, hide: true },
+            { key: "hideGrokActions", label: "Esconder botão Grok nos posts", description: "Retira o atalho do Grok da barra de ações dos posts.", type: "toggle", def: false, hide: true },
+            { key: "hideBookmark",    label: "Esconder botão salvar", description: "Retira o atalho para salvar posts da barra de ações.",        type: "toggle", def: false, hide: true },
+            { key: "hideShare",       label: "Esconder botão compartilhar", description: "Retira o botão de compartilhar da barra de ações.",  type: "toggle", def: false, hide: true },
+            { heading: "Preferências do feed", key: "hideParody",      label: "Esconder selo de paródia", description: "Oculta o selo exibido pelo X em contas de paródia.",     type: "toggle", def: false, hide: true },
+            { key: "hideDiscover",    label: "Esconder posts sugeridos nas threads", description: "Oculta a seção de recomendações no fim das conversas.",  type: "toggle", def: false },
+            { key: "ageBypass", label: "Bypass de idade / sensível", description: "Aplica o tratamento de avisos de conteúdo sensível após recarregar o X.", type: "toggle", def: false },
         ] },
-        { title: "Mídia", items: [
-            { key: "capMedia",    label: "Limitar altura de mídia",  type: "toggle", def: false, hide: true },
-            { key: "mediaHeight", label: "Altura máx. de mídia (vh)", type: "slider", min: 40, max: 95, def: 80, dep: "capMedia" },
-            { key: "blurMedia",   label: "Imagem única: centrar + fundo blur", type: "toggle", def: false, hide: true },
-        ] },
-        { title: "Sidebar esquerda", items: [
-            { key: "hideLeftSidebar", label: "Sidebar esquerda compacta (só ícones)", type: "toggle", def: false },
-            { key: "leftFont",        label: "Ampliar (esta sidebar)",      type: "toggle", def: false },
-            { key: "leftScale",       label: "Tamanho (%)",                 type: "slider", min: 100, max: 160, def: 120, dep: "leftFont" },
-            { key: "sidebarMgr",      label: "Itens da sidebar",            type: "sidebar" },
-        ] },
-        { title: "Sidebar direita", items: [
-            { key: "hideRightSidebar",  label: "Ocultar sidebar direita",      type: "toggle", def: false, hide: true },
-            { key: "hidePremiumRight",  label: "Esconder card Premium",        type: "toggle", def: false, hide: true },
-            { key: "hideTrending",      label: "Esconder Assuntos do momento", type: "toggle", def: false, hide: true },
-            { key: "hideWhoToFollow",   label: "Esconder Quem seguir",         type: "toggle", def: false, hide: true },
-            { key: "hideSports",        label: "Esconder placares de esporte (NBA…)", type: "toggle", def: true, hide: true },
-            { key: "rightFont",         label: "Ampliar (esta sidebar)",       type: "toggle", def: false },
-            { key: "rightScale",        label: "Tamanho (%)",                  type: "slider", min: 100, max: 160, def: 120, dep: "rightFont" },
-        ] },
-        { title: "Timeline", items: [
-            { key: "homeDefault",     label: "Timeline padrão (home)",       type: "select", def: "foryou",
+        { title: "Topbar", items: [
+            { key: "homeDefault",     label: "Timeline padrão (home)", description: "Escolhe qual timeline abrir ao acessar a página inicial.",       type: "select", def: "foryou",
               options: [{ value: "foryou", label: "Para você" }, { value: "following", label: "Seguindo" }] },
-            { key: "hideForYou",      label: 'Esconder aba "Para você"',     type: "toggle", def: false, hide: true },
-            { key: "hideSportsTabs",  label: "Esconder abas de esporte (NBA…)", type: "toggle", def: true, hide: true },
-            { key: "hideViews",       label: "Esconder contador de views",   type: "toggle", def: false, hide: true },
-            { key: "hideCounts",      label: "Esconder contadores (resp/RT/like)", type: "toggle", def: false, hide: true },
-            { key: "hideGrokActions", label: "Esconder botão Grok nos posts", type: "toggle", def: false, hide: true },
-            { key: "hideBookmark",    label: "Esconder botão salvar",        type: "toggle", def: false, hide: true },
-            { key: "hideShare",       label: "Esconder botão compartilhar",  type: "toggle", def: false, hide: true },
-            { key: "hideParody",      label: "Esconder selo de paródia",     type: "toggle", def: false, hide: true },
-            { key: "hideFloaters",    label: "Esconder botões flutuantes (Grok/chat)", type: "toggle", def: false, hide: true },
-            { key: "hideDiscover",    label: '"Discover more" (sugeridos)',  type: "toggle", def: false },
+            { key: "hideForYou",      label: 'Esconder aba "Para você"', description: "Oculta a aba de recomendações na página inicial.",     type: "toggle", def: false, hide: true },
+            { key: "hideSportsTabs",  label: "Esconder abas de esporte (NBA…)", description: "Oculta abas esportivas da página inicial sem trocar o feed aberto.", type: "toggle", def: true, hide: true },
+        ] },
+        { title: "Navegação principal", items: [
+            { key: "hideLeftSidebar", label: "Navegação compacta (só ícones)", description: "Exibe somente os ícones da navegação quando o menu expandido está disponível.", type: "toggle", def: false },
+            { key: "minimalCompose", label: "Botão de novo post minimalista", description: "Exibe o botão de compor sem fundo, com o mesmo alinhamento dos itens da navegação.", type: "toggle", def: true },
+            { key: "leftFont",        label: "Ampliar (esta sidebar)", description: "Aumenta o texto dos itens da navegação principal.",      type: "toggle", def: false },
+            { key: "leftScale",       label: "Tamanho (%)", description: "Ajusta a ampliação do texto da navegação.",                 type: "slider", min: 100, max: 160, def: 120, dep: "leftFont" },
+            { key: "sidebarMgr",      label: "Itens da sidebar", description: "Escolha quais itens aparecem na navegação ou no menu Mais.",            type: "sidebar" },
+        ] },
+        { title: "Sidebar", items: [
+            { key: "hideRightSidebar",  label: "Ocultar sidebar direita", description: "Recolhe a coluna com busca e recomendações quando ela estiver disponível.",      type: "toggle", def: false, hide: true },
+            { key: "hidePremiumRight",  label: "Esconder card Premium", description: "Oculta o convite para assinar o Premium na coluna direita.",        type: "toggle", def: false, hide: true },
+            { key: "hideTrending",      label: "Esconder Assuntos do momento", description: "Oculta os cartões de tendências da coluna direita.", type: "toggle", def: false, hide: true },
+            { key: "hideWhoToFollow",   label: "Esconder Quem seguir", description: "Oculta as sugestões de contas na coluna direita.",         type: "toggle", def: false, hide: true },
+            { key: "hideSports",        label: "Esconder placares de esporte (NBA…)", description: "Oculta cartões com placares esportivos na coluna direita.", type: "toggle", def: true, hide: true },
+            { key: "rightScale",        label: "Tamanho da fonte (%)", description: "Ajusta o tamanho do texto dos cartões e controles da coluna direita.",         type: "slider", min: 100, max: 160, def: 100 },
+            { key: "hideFloaters",    label: "Esconder botões flutuantes à direita (Grok/chat)", description: "Oculta os atalhos flutuantes de Grok e bate-papo no canto da página.", type: "toggle", def: false, hide: true },
         ] },
         { title: "Compartilhar", items: [
-            { key: "directShare",     label: "Direct copy",               type: "toggle", def: true },
-            { key: "shareNoTrackers", label: "Remove tracking from link",  type: "toggle", def: true },
-        ] },
-        { title: "Conteúdo", items: [
-            { key: "ageBypass", label: "Bypass de idade / sensível", type: "toggle", def: false },
+            { key: "directShare",     label: "Copiar link diretamente", description: "Copia o endereço do post ao clicar em Compartilhar.",               type: "toggle", def: true },
+            { key: "shareNoTrackers", label: "Remover rastreadores dos links", description: "Remove parâmetros de rastreamento ao copiar links do X.",  type: "toggle", def: true },
         ] },
     ];
     const ITEMS = GROUPS.flatMap((g) => g.items);
+    const PRIMARY_SEL = ':is([data-testid="primaryColumn"], main)';
+    const RIGHT_SEL = ':is([data-testid="sidebarColumn"], main + aside)';
+    const NATIVE_SETTINGS_DIALOG = '[role="dialog"]:is([aria-label="Configurações"], [aria-label="Settings"], ' +
+        '[data-slot="xds-modal-surface"]:has(a[href="/settings/account"]):has(a[href="/settings/display"]))';
     const HIDE_KEYS = ITEMS.filter((i) => i.hide).map((i) => i.key);
     const DEFAULTS = Object.fromEntries(ITEMS.map((i) => [i.key, i.def]));
 
     const LS_KEY = "tw-panel-settings-v1";
+    function migrateRightScale({ siteScale, rightFont, rightScale }) {
+        const scale = rightFont === true ? rightScale ?? 120
+            : rightFont === false ? siteScale
+            : rightScale ?? siteScale;
+        return Math.min(160, Math.max(100, Number(scale) || 100));
+    }
     let settings = { ...DEFAULTS };
-    try { Object.assign(settings, JSON.parse(localStorage.getItem(LS_KEY) || "{}")); } catch (e) {}
     const save = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {} };
+    try {
+        const { siteScale, rightFont, rightScale, ...saved } = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+        const retiredMedia = ["capMedia", "mediaHeight", "blurMedia"].filter((key) => Object.hasOwn(saved, key));
+        for (const key of retiredMedia) delete saved[key];
+        Object.assign(settings, saved);
+        settings.rightScale = migrateRightScale({ siteScale, rightFont, rightScale });
+        if (retiredMedia.length) save();
+    } catch (e) {}
 
     // ---- preferências POR MONITOR (hoje só a largura) ---------------------- //
     // A chave é o tamanho da TELA (não o da janela): mover a janela ou redimensioná-la não troca
@@ -147,7 +165,6 @@
         save();
     }
     syncScreen();   // já no document-start: a largura desta tela entra antes do primeiro paint
-    let lastPath = location.pathname;   // to detect SPA navigation into the home timeline
 
     // ===================================================================== //
     //  BYPASS de idade / conteúdo sensível — porta Firefox-safe do            //
@@ -346,13 +363,14 @@
         html.tw-hidePremiumRight aside[aria-label="Assine o Premium"] { display: none !important; }
         /* esportes: marcados por markSports() (o X não dá atributo estável, só texto/links) */
         html.tw-hideSports [data-tw-sport="card"],
-        html.tw-hideSportsTabs [data-tw-sport="tab"] { display: none !important; }
+        html.tw-hideSportsTabs [data-tw-sport="tab"] {
+            display: none !important;
+        }
         html.tw-hideTrending [aria-label="Assuntos do Momento"] { display: none !important; }
         /* Who-to-follow: hide the whole card (the bordered/bg wrapper), not just the
            inner <aside> — otherwise an empty card is left behind. */
         html.tw-hideWhoToFollow div:has(> div > aside[aria-label="Quem seguir"]),
         html.tw-hideWhoToFollow aside[aria-label="Quem seguir"] { display: none !important; }
-        html.tw-hideRightSidebar [data-testid="sidebarColumn"] { display: none !important; }
 
         /* ---------- TAMANHO por região: 3 controles de % (central / esquerda / direita) ----------
            "Aumentar a fonte" = só texto (ícones e larguras das colunas ficam intactos). Escala
@@ -366,11 +384,15 @@
            bio, trends, quem-seguir, contadores…) — antes só o tweetText/User-Name pegavam. svg = ícones em
            "em" (a maioria do X é 1.25em → font-size no <svg> escala o ícone junto). line-height relativo p/
            a fonte grande não encavalar em texto multi-linha. Mídia/avatares (img/bg, não em) ficam intactos
-           — altura de mídia é o capMedia que controla. */
-        html.tw-centerFont [data-testid="primaryColumn"] :is(span, time, input, textarea, [dir]):not(:has(*)) {
+           */
+        html.tw-centerFont :is([data-testid="primaryColumn"], main) :is(span, time, input, textarea, [dir]):not(:has(*)):not(:is([data-testid="tweetText"] *)) {
             font-size: calc(1em * var(--tw-center-scale, 1)) !important; line-height: 1.3 !important;
         }
-        html.tw-centerFont [data-testid="primaryColumn"] svg { font-size: calc(1em * var(--tw-center-scale, 1)) !important; }
+        html.tw-centerFont :is([data-testid="primaryColumn"], main) [data-testid="tweetText"] {
+            font-size: calc(1em * var(--tw-center-scale, 1)) !important;
+            line-height: 1.3 !important;
+        }
+        html.tw-centerFont :is([data-testid="primaryColumn"], main) svg { font-size: calc(1em * var(--tw-center-scale, 1)) !important; }
         html.tw-leftFont header[role="banner"] :is(span, time):not(:has(*)) {
             font-size: calc(1em * var(--tw-left-scale, 1)) !important;
         }
@@ -378,9 +400,15 @@
             font-size: calc(1em * var(--tw-right-scale, 1)) !important;
         }
 
-        /* Floating bottom-right buttons (Grok quick-access + chat dock) */
+        /* Hide the complete floating controls (including their 52px card shells).
+           The fixed dock is the only direct parent of these wrappers; targeting the
+           button label globally also hides the separate Chat item in the left nav. */
         html.tw-hideFloaters [data-testid="GrokDrawer"],
-        html.tw-hideFloaters [data-testid="chat-drawer-root"] { display: none !important; }
+        html.tw-hideFloaters [data-testid="chat-drawer-root"],
+        html.tw-hideFloaters div:has(> div > button[aria-label="Expandir o Grok"]) > div:has(> button[aria-label="Expandir o Grok"]),
+        html.tw-hideFloaters div:has(> div > button[aria-label="Expand Grok"]) > div:has(> button[aria-label="Expand Grok"]),
+        html.tw-hideFloaters div:has(> div > button[aria-label="Expandir o Grok"]) > div:has(> button[aria-label="Chat"]),
+        html.tw-hideFloaters div:has(> div > button[aria-label="Expand Grok"]) > div:has(> button[aria-label="Chat"]) { display: none !important; }
         html.tw-home.tw-hideForYou [data-testid="primaryColumn"] [role="tablist"] [role="presentation"]:first-child { display: none !important; }
         html.tw-hideViews [data-testid="primaryColumn"] a[href$="/analytics"] { display: none !important; }
         html.tw-hideGrokActions [data-testid="primaryColumn"] [aria-label="Ações do Grok"] { display: none !important; }
@@ -394,88 +422,17 @@
         html.tw-hideParody [data-testid="primaryColumn"] a[href*="rules-and-policies/authenticity"] { display: none !important; }
 
 
-        /* ---------- LARGURA (desktop; mobile/tablet ficam nativos) ----------
-           O desktop do X é UMA linha flex — o "shell" — com dois itens:
-               [ header[role=banner] = placeholder da nav ][ main[role=main] = conteúdo ]
-           A nav que você VÊ é position:fixed SEM left: ela se ancora na posição ESTÁTICA do
-           header. Ou seja, o header é só um espaço reservado no fluxo — mexer nele move a nav.
-
-           MODELO daqui, três regras:
-             1. o SHELL mede laterais + coluna central (px), limitado à janela, e é centrado com
-                margin auto → margem esquerda == direita por construção, em qualquer janela e
-                qualquer zoom. A medida é a COLUNA DE LEITURA em px, não % da tela: "80%" quer
-                dizer coisas opostas num 14" e num 32", "700px de timeline" quer dizer a mesma
-                coisa nos dois (e cada monitor guarda o seu valor — ver PER_SCREEN);
-             2. as DUAS colunas laterais reservam o mesmo total (--tw-navcol-w == sidebar + gap,
-                medidos, não chutados) → a coluna central cai no centro EXATO do shell, com o
-                mesmo respiro dos dois lados. A nav é mais estreita que a sidebar, então ela fica
-                alinhada à direita da sua coluna (encostada na timeline, como no X nativo) e a
-                folga sobra na borda externa;
-             3. o main come todo o resto — nenhum cap nativo no meio do caminho.
-
-           Os dois jeitos de errar isso — os dois já aconteceram aqui:
-             • alargar só o bloco de dentro do main: ele TRANSBORDA do container que o X
-               centraliza, e transbordo só vaza pra um lado (o direito);
-             • deixar o header com o flex-grow:1 nativo: ele engole a folga inteira do shell e
-               empurra a nav pra dentro da tela, com o conteúdo colado na direita.
-
-           % e não vw (vw conta a barra de rolagem). E nada de "− 290px" de nav chumbado.
-
-           Dois seletores pro shell: data-tw-shell (achado por JS = menor ancestral comum de
-           header+main, vale pra qualquer árvore) e o :has() equivalente, que já casa no
-           PRIMEIRO paint, antes de o JS achar o nó. */
-        /* Layout da nav compacta só no desktop (>= 1000px): abaixo disso o X já usa a nav de ícones
-           (tablet) ou a barra inferior (mobile), e forçar largura/margem aqui desalinhava a página. */
         @media (min-width: 1000px) {
-            /* ---------- SIDEBAR ESQUERDA COMPACTA (SÓ ÍCONES) ---------- */
-            html.tw-hideLeftSidebar [data-tw-navcol],
+            /* Legacy nav controls inside the compact rail. */
             html.tw-hideLeftSidebar header[role="banner"] {
-                box-sizing: border-box !important;
-                flex: 0 0 var(--tw-navcol-w, 88px) !important;
-                width: var(--tw-navcol-w, 88px) !important;
-                max-width: var(--tw-navcol-w, 88px) !important;
-                min-width: var(--tw-navcol-w, 88px) !important;
-                margin-right: var(--tw-left-gap, 28px) !important;
-                padding-right: 0 !important;
-                display: flex !important;
-                flex-direction: column !important;
+                flex: 0 0 auto !important;
                 align-items: center !important;
-                justify-content: flex-start !important;
-                z-index: 5 !important;
             }
-            html.tw-hideLeftSidebar [data-tw-navcol] header[role="banner"] {
-                width: 100% !important;
-                max-width: none !important;
-                flex: 1 1 auto !important;
-                margin-right: 0 !important;
-            }
-            /* Estrutura vertical da nav compacta */
-            html.tw-hideLeftSidebar header[role="banner"] > div {
-                box-sizing: border-box !important;
-                margin-left: 0 !important;
-                margin-right: 0 !important;
-                width: var(--tw-navcol-w, 88px) !important;
-                max-width: var(--tw-navcol-w, 88px) !important;
-                min-width: var(--tw-navcol-w, 88px) !important;
-                height: 100% !important;
-                display: flex !important;
-                flex-direction: column !important;
-                align-items: flex-end !important;
-            }
-            html.tw-hideLeftSidebar header[role="banner"] > div > div {
-                box-sizing: border-box !important;
-                width: var(--tw-navcol-w, 88px) !important;
-                height: 100% !important;
-                display: flex !important;
-                flex-direction: column !important;
-                justify-content: space-between !important;
-                align-items: flex-end !important;
-            }
-            /* o miolo da caixa fixa mantém os 275px nativos e vazava ~190px pra esquerda da nav */
+            html.tw-hideLeftSidebar header[role="banner"] > div,
+            html.tw-hideLeftSidebar header[role="banner"] > div > div,
             html.tw-hideLeftSidebar header[role="banner"] > div > div > div {
-                box-sizing: border-box !important;
-                width: 100% !important;
-                max-width: 100% !important;
+                width: 72px !important;
+                min-width: 0 !important;
             }
 
             /* Topo: Logo, Nav e Botão Postar alinhados na mesma coluna de 50px à direita */
@@ -586,91 +543,6 @@
                 display: block !important;
             }
 
-            /* Botão Novo Post: redondo com ícone de pena proporcional aos ícones */
-            html.tw-hideLeftSidebar header[role="banner"] div:has(> [data-testid="SideNav_NewTweet_Button"]),
-            html.tw-hideLeftSidebar header[role="banner"] div:has(> a[href$="/compose/post"]),
-            html.tw-hideLeftSidebar header[role="banner"] div:has(> a[href$="/compose/tweet"]) {
-                width: 50px !important;
-                min-width: 50px !important;
-                max-width: 50px !important;
-                display: flex !important;
-                justify-content: center !important;
-                align-items: center !important;
-                align-self: flex-end !important;
-                margin-left: auto !important;
-                margin-right: 0 !important;
-            }
-            html.tw-hideLeftSidebar header[role="banner"] [data-testid="SideNav_NewTweet_Button"],
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/post"],
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/tweet"] {
-                box-sizing: border-box !important;
-                position: relative !important;
-                width: 44px !important;
-                height: 44px !important;
-                min-width: 44px !important;
-                max-width: 44px !important;
-                min-height: 44px !important;
-                max-height: 44px !important;
-                margin: 10px auto !important;
-                padding: 0 !important;
-                border-radius: 50% !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                background-color: #1d9bf0 !important;
-                overflow: hidden !important;
-                transition: background-color 0.15s ease, transform 0.15s ease !important;
-            }
-            html.tw-hideLeftSidebar header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:hover,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/post"]:hover,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/tweet"]:hover {
-                background-color: #1a8cd8 !important;
-                transform: scale(1.04) !important;
-            }
-            html.tw-hideLeftSidebar header[role="banner"] [data-testid="SideNav_NewTweet_Button"] span,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/post"] span,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/tweet"] span {
-                display: none !important;
-            }
-            html.tw-hideLeftSidebar header[role="banner"] [data-testid="SideNav_NewTweet_Button"] svg,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/post"] svg,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/tweet"] svg {
-                display: block !important;
-                width: 22px !important;
-                height: 22px !important;
-                fill: #ffffff !important;
-                color: #ffffff !important;
-                margin: auto !important;
-            }
-            html.tw-hideLeftSidebar header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:not(:has(svg))::after,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/post"]:not(:has(svg))::after,
-            html.tw-hideLeftSidebar header[role="banner"] a[href$="/compose/tweet"]:not(:has(svg))::after {
-                content: "" !important;
-                position: absolute !important;
-                inset: 0 !important;
-                margin: auto !important;
-                width: 20px !important;
-                height: 20px !important;
-                background-color: #ffffff !important;
-                -webkit-mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M23 3c-6.62-.1-10.38 2.41-13.05 6.08C7.29 12.61 6 17.35 6 22h2c0-.77.1-1.53.25-2.27 4.14-1.12 7.74-3.8 9.94-7.53C19.78 9.21 21.94 5.38 23 3zm-7.69 7.69c-.93 1.25-2.02 2.37-3.23 3.32-.48-1.59-1.28-3.04-2.33-4.26 1.48-.92 2.92-1.63 4.31-2.13.43 1.05.85 2.1 1.25 3.07zM3 21H1v-6c0-3.31 2.69-6 6-6v2c-2.21 0-4 1.79-4 4v6z'/%3E%3C/svg%3E") no-repeat center / contain !important;
-                mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M23 3c-6.62-.1-10.38 2.41-13.05 6.08C7.29 12.61 6 17.35 6 22h2c0-.77.1-1.53.25-2.27 4.14-1.12 7.74-3.8 9.94-7.53C19.78 9.21 21.94 5.38 23 3zm-7.69 7.69c-.93 1.25-2.02 2.37-3.23 3.32-.48-1.59-1.28-3.04-2.33-4.26 1.48-.92 2.92-1.63 4.31-2.13.43 1.05.85 2.1 1.25 3.07zM3 21H1v-6c0-3.31 2.69-6 6-6v2c-2.21 0-4 1.79-4 4v6z'/%3E%3C/svg%3E") no-repeat center / contain !important;
-            }
-
-            /* Sidebar aberta (só onde o X mostra a nav expandida, >= 1265px): esconde o ícone de pena —
-               o texto tem prioridade. Abaixo disso a nav NATIVA já é só ícones e a pena é o botão inteiro. */
-            @media (min-width: 1265px) {
-                html:not(.tw-hideLeftSidebar) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] svg,
-                html:not(.tw-hideLeftSidebar) header[role="banner"] a[href$="/compose/post"] svg,
-                html:not(.tw-hideLeftSidebar) header[role="banner"] a[href$="/compose/tweet"] svg {
-                    display: none !important;
-                }
-            }
-            html:not(.tw-hideLeftSidebar) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]::after,
-            html:not(.tw-hideLeftSidebar) header[role="banner"] a[href$="/compose/post"]::after,
-            html:not(.tw-hideLeftSidebar) header[role="banner"] a[href$="/compose/tweet"]::after {
-                display: none !important;
-            }
-
             /* Card de Conta/Perfil no rodapé: avatar circular limpo e alinhado */
             html.tw-hideLeftSidebar header[role="banner"] div:has(> [data-testid="SideNav_AccountSwitcher_Button"]) {
                 width: 50px !important;
@@ -713,15 +585,34 @@
             html.tw-hideLeftSidebar header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] div[dir] {
                 display: none !important;
             }
-        }
-
-        html.tw-hideRightSidebar [data-testid="sidebarColumn"],
-        html.tw-wide.tw-nosb [data-testid="sidebarColumn"] {
-            display: none !important;
-            width: 0 !important;
-            max-width: 0 !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-source="proxy"] {
+                display: none !important;
+            }
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-source="avatar"] {
+                box-sizing: border-box !important;
+                width: 44px !important; height: 44px !important;
+                min-width: 44px !important; max-width: 44px !important;
+                min-height: 44px !important; max-height: 44px !important;
+                padding: 0 !important; border-radius: 50% !important;
+                display: flex !important; align-items: center !important; justify-content: center !important;
+                overflow: hidden !important; cursor: pointer !important;
+            }
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-source="avatar"] img {
+                width: 36px !important; height: 36px !important;
+                min-width: 36px !important; min-height: 36px !important;
+                border-radius: 50% !important; margin: auto !important; display: block !important;
+            }
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-source="avatar"] svg,
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-source="avatar"] [aria-label*="conta" i],
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-source="avatar"] [aria-label*="account" i] {
+                display: none !important;
+            }
+            html.tw-hideLeftSidebar header[role="banner"] [data-tw-account-menu-proxy] {
+                box-sizing: border-box !important;
+                width: 44px !important; height: 44px !important;
+                min-width: 44px !important; min-height: 44px !important;
+                border-radius: 50% !important; cursor: pointer !important;
+            }
         }
 
         /* ---------- TEMA: tokens da nossa UI nas 3 paletas do X (claro / dim / escuro) ----------
@@ -745,246 +636,31 @@
             --tw-ui-shadow: rgba(101, 119, 134, .28);
         }
 
-        /* ---------- BOTÕES NOS DIVISORES ESTILO REDDIT ---------- */
-        [data-testid="primaryColumn"] {
-            position: relative !important;
-            z-index: 20 !important;
+        .tw-sidebar-toggle {
+            display: inline-flex; align-items: center; justify-content: center;
+            box-sizing: border-box; width: 40px; height: 40px; flex: none; padding: 0;
+            border: 0; border-radius: 50%; background: transparent;
+            color: var(--x-fg-primary, var(--tw-ui-fg)); cursor: pointer;
         }
+        .tw-sidebar-toggle:hover { background: var(--x-btn-ghost-hover, var(--tw-ui-hover)); }
+        .tw-sidebar-toggle:focus-visible { outline: 2px solid var(--x-fg-brand, #1d9bf0); outline-offset: 2px; }
+        .tw-sidebar-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; pointer-events: none; }
+        .tw-sidebar-toggle-left { display: flex; margin-inline-start: 8px; }
+        .tw-sidebar-toggle-right { justify-self: end; align-self: flex-end; }
+        .tw-sidebar-toggle-dock {
+            position: sticky; top: calc(var(--safe-area-top, 0px) + 8px);
+            height: 0; align-self: stretch; z-index: 15;
+        }
+        .tw-sidebar-toggle-dock > button { position: absolute; inset-inline-start: calc(100% + 4px); }
 
-        .tw-divider-track {
-            position: absolute !important;
-            inset: 0 !important;
-            pointer-events: none !important;
-            z-index: 9999 !important;
-        }
-        .tw-divider-bar {
-            position: sticky !important;
-            /* no topo, na altura do cabeçalho sticky da coluna (53px). Os botões ficam quase todos FORA
-               da coluna (só 4px por dentro da linha), então não cobrem a seta "voltar" nem a lupa */
-            top: 13px !important;
-            display: flex !important;
-            justify-content: space-between !important;
-            width: 100% !important;
-            pointer-events: none !important;
-            z-index: 10000 !important;
-        }
-        .tw-divider-btn {
-            all: unset !important;
-            box-sizing: border-box !important;
-            position: relative !important;
-            z-index: 10001 !important;
-            pointer-events: auto !important;
-            cursor: pointer !important;
-            width: 26px !important;
-            height: 26px !important;
-            /* só o ícone: o fundo é a cor da página, apenas pra esconder a linha divisória atrás dele */
-            background: var(--tw-ui-page) !important;
-            border: 0 !important;
-            color: var(--tw-ui-muted, #71767b) !important;
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            transition: color 0.15s ease !important;
-            user-select: none !important;
-            padding: 0 !important;
-        }
-        .tw-divider-btn:hover {
-            color: #1d9bf0 !important;
-        }
-        .tw-divider-btn:focus-visible {
-            outline: 2px solid #1d9bf0 !important;
-            outline-offset: 2px !important;
-        }
-        .tw-divider-btn svg {
-            width: 20px !important;
-            height: 20px !important;
-            display: block !important;
-            pointer-events: none !important;
-        }
-        /* 22 dos 26px ficam do lado de fora da linha divisória */
-        .tw-divider-btn-left {
-            margin-left: -22px !important;
-        }
-        .tw-divider-btn-right {
-            margin-right: -22px !important;
-        }
-
-        /* abaixo de 1000px o X já é nav de ícones/barra inferior e sem sidebar: nada pra alternar */
-        @media (max-width: 999px) {
-            .tw-divider-track { display: none !important; }
-        }
-        /* janela estreita demais pra sidebar (tw-sbnofit): o toggle da direita não teria efeito visível */
-        html.tw-sbnofit .tw-divider-btn-right { visibility: hidden !important; }
-
-        /* ---------- LARGURA (desktop; mobile/tablet ficam nativos) ---------- */
         @media (min-width: 1000px) {
-            html.tw-wide [data-tw-shell],
-            html.tw-wide div:has(> header[role="banner"]):has(> main[role="main"]) {
-                box-sizing: border-box !important;
-                width: min(100%, var(--tw-shell-w, 1340px)) !important;
-                max-width: 100% !important;
-                margin-left: auto !important;
-                margin-right: auto !important;
-            }
-            /* wrappers ACIMA do shell não podem recapar a largura que acabamos de definir */
-            html.tw-wide [data-tw-shellup] { max-width: none !important; }
-
-            /* COLUNA DA NAV: alinhada à direita e encostada na timeline com respiro controlado */
-            html.tw-wide:not(.tw-hideLeftSidebar) [data-tw-navcol],
-            html.tw-wide:not(.tw-hideLeftSidebar) header[role="banner"] {
-                box-sizing: border-box !important;
-                flex: 0 0 var(--tw-navcol-w, 275px) !important;
-                width: var(--tw-navcol-w, 275px) !important; max-width: var(--tw-navcol-w, 275px) !important;
-                margin-right: var(--tw-gap, 20px) !important;
-                padding-right: 0 !important;
-                display: flex !important;
-                flex-direction: column !important;
-                align-items: flex-end !important;
-                justify-content: flex-start !important;
-            }
-            html.tw-wide:not(.tw-hideLeftSidebar) header[role="banner"] > div {
-                align-items: flex-end !important;
-                width: 100% !important;
-            }
-            html.tw-wide:not(.tw-hideLeftSidebar) [data-tw-navcol] header[role="banner"] {
-                width: 100% !important; max-width: none !important; flex: 1 1 auto !important; margin-right: 0 !important;
-            }
-
-            /* main: flex container contendo primaryColumn e sidebarColumn */
-            html.tw-wide [data-tw-maincol],
-            html.tw-wide main[role="main"] {
-                position: relative !important;
-                z-index: 20 !important;
-                max-width: none !important;
-                flex: 1 1 auto !important;
-                min-width: 0 !important;
-                display: flex !important;
-                flex-direction: row !important;
-            }
-            html.tw-wide main[role="main"] > div {
-                display: flex !important;
-                flex-direction: row !important;
-            }
-            /* TODA a cadeia main → linha das colunas: o X chumba width (990px+) e flex-shrink:0 em cada
-               nível, então só soltar o main>div deixava os níveis de baixo com a largura nativa — a linha
-               transbordava o shell e a sidebar direita invadia a borda / passava da tela. */
-            html.tw-wide main[role="main"] div:has([data-testid="primaryColumn"]) {
-                box-sizing: border-box !important;
-                width: 100% !important;
-                max-width: 100% !important;
-                min-width: 0 !important;
-                flex-shrink: 1 !important;
-            }
-            /* primaryColumn: largura controlada */
-            html.tw-wide [data-testid="primaryColumn"] {
-                box-sizing: border-box !important;
-                width: var(--tw-center-w, 700px) !important;
-                max-width: 100% !important;
-                flex: 1 1 auto !important;
-                min-width: 320px !important;
-                /* as linhas divisórias são as bordas desta coluna: sem isto, enquanto a timeline carrega
-                   ela tem só a altura do conteúdo e as linhas paravam no meio da tela */
-                min-height: 100vh !important;
-            }
-            /* COLUNA DA DIREITA */
-            html.tw-wide:not(.tw-hideRightSidebar):not(.tw-nosb) [data-testid="sidebarColumn"] {
-                box-sizing: border-box !important;
-                width: var(--tw-side-w, 350px) !important;
-                max-width: var(--tw-side-w, 350px) !important;
-                margin-left: var(--tw-gap, 20px) !important;
-                margin-right: 0 !important;   /* o X põe ~70px de margin-right nativo: roubava da coluna central e descentralizava */
-                flex-shrink: 0 !important;
-            }
-            html.tw-wide [data-testid="primaryColumn"] div:has(> section) { max-width: none !important; }
-            /* PERFIL: a regra acima tira o cap de 600px do container que, no perfil, também embrulha o
-               BANNER (capa). Sem cap, o banner 3:1 (padding-bottom:33%) estica até a largura inteira e
-               domina a tela. Recapa só a ALTURA do banner: a aspect-box reserva 3:1, mas max-height +
-               overflow cortam e o bg (cover) preenche → faixa de altura nativa, header/tweets ainda largos.
-               Mesmo padrão do capMedia. Banner = o <a href$="/header_photo"> da capa (só existe no perfil). */
             html.tw-wide [data-testid="primaryColumn"] a[href$="/header_photo"] > div {
                 max-height: 200px !important; overflow: hidden !important;
             }
 
-            /* Cap media height: the wide column makes photos/videos taller than the
-               viewport, so they're never fully visible and X pauses the video on the
-               tiniest scroll. Keeping them within the screen height fixes that. */
-            html.tw-capMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"],
-            html.tw-capMedia [data-testid="primaryColumn"] [data-testid="videoPlayer"],
-            html.tw-capMedia [data-testid="primaryColumn"] [data-testid="videoComponent"] {
-                max-height: var(--tw-media-h, 80vh) !important;
-            }
-            html.tw-capMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"] img,
-            html.tw-capMedia [data-testid="primaryColumn"] [data-testid="videoPlayer"] video {
-                max-height: var(--tw-media-h, 80vh) !important;
-                object-fit: contain !important;
-            }
-            /* A "aspect-box" do X (div com um filho > div[style*=padding-bottom] que RESERVA a altura via
-               padding) precisa encolher junto: senão a mídia limitada (max-height) cola no topo e sobra uma
-               faixa embaixo (= fundo da página). max-height + overflow:hidden cortam o vão do spacer; o filho
-               absolute inset:0 passa a medir a altura limitada. :has([tweetPhoto]) exclui o avatar (que também
-               usa padding-bottom, mas não contém tweetPhoto). */
-            html.tw-capMedia [data-testid="primaryColumn"] div:has(> div[style*="padding-bottom"]):has([data-testid="tweetPhoto"]) {
-                max-height: var(--tw-media-h, 80vh) !important; overflow: hidden !important;
-            }
-
-            /* Reddit style: full-width box, blurred backdrop, media contained + centered.
-               Both images and videos sit in a tweetPhoto wrapper (.tw-blur-bg). X sizes
-               it via an inline max-width div + an aspect "sized box"; expand both to the
-               full post width via :has so there's room around the media for the blur. */
-            html.tw-blurMedia [data-testid="primaryColumn"] div[style*="max-width:"]:has([data-testid="tweetPhoto"].tw-blur-bg) {
-                max-width: 100% !important; width: 100% !important; align-self: stretch !important;
-            }
-            html.tw-blurMedia [data-testid="primaryColumn"] div:has(> div > [data-testid="tweetPhoto"].tw-blur-bg) {
-                width: 100% !important; height: var(--tw-media-h, 80vh) !important; overflow: hidden !important;
-            }
-            /* mata o spacer (padding-bottom) da aspect-box dentro do container do blur — senão ele reserva a
-               altura nativa e a imagem, já em 80vh, fica no topo com faixa embaixo (mesmo bug do capMedia). */
-            html.tw-blurMedia [data-testid="primaryColumn"] div:has(> div > [data-testid="tweetPhoto"].tw-blur-bg) > div[style*="padding-bottom"] {
-                display: none !important;
-            }
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-bg {
-                position: relative !important; overflow: hidden !important;
-                width: 100% !important; max-width: 100% !important;
-                height: var(--tw-media-h, 80vh) !important; border-radius: 16px;
-            }
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-bg::before {
-                content: ""; position: absolute; inset: 0; z-index: 0;
-                background: var(--tw-img) center / cover no-repeat;
-                filter: blur(34px) brightness(.55) saturate(1.25); transform: scale(1.3);
-            }
-            /* image: the visible picture is a background-image <div> (the <img> is an
-               invisible drag/save overlay) — contain it; the transparent letterbox
-               around it lets the blur show through. */
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-bg:not(.tw-blur-video) > div {
-                position: absolute !important; inset: 0 !important; z-index: 1 !important;
-                background-size: contain !important; background-position: center !important; background-repeat: no-repeat !important;
-            }
-            /* video: drop the aspect spacers, make every nested wrapper fill the box, then
-               contain the <video> with a transparent bg so the blur shows in the bars. */
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-video div[style*="padding-bottom"] { display: none !important; }
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-video > div,
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-video > div > div,
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-video [data-testid="videoPlayer"] > div {
-                position: relative !important; width: 100% !important; height: 100% !important; z-index: 1;
-            }
-            /* No z-index on the <video>: it must stay BELOW the controls overlay (which
-               has no z-index, so DOM order keeps it on top) or the play button becomes
-               unclickable. The whole subtree already sits above the blur via the
-               wrappers' z-index above. */
-            html.tw-blurMedia [data-testid="primaryColumn"] [data-testid="tweetPhoto"].tw-blur-video video {
-                object-fit: contain !important; background: transparent !important;
-            }
         }
 
-        /* ---------- Fullscreen: a mídia ocupa a TELA INTEIRA ----------
-           Em tela cheia o CONTAINER do player vai pro top-layer e preenche, mas nossos caps
-           (capMedia/blurMedia: max-height 80vh + overflow hidden nas aspect-box) continuam
-           valendo no <video> e nos wrappers internos → o vídeo ficava preso pequeno no topo.
-           Além disso, correções para Chromium/WebKit e bug recente do X (popover manual vazio
-           no top-layer que restringe o vídeo a metade da tela ou a um quadrado central):
-           1. Zeramos caps e garantimos 100% de largura e altura nos containers e no <video>;
-           2. Suporte tanto a :fullscreen quanto a :-webkit-full-screen;
-           3. Ocultamos popovers manuais espúrios do X que sequestram o top-layer. */
+        /* Preserve the native video player's fullscreen geometry across Chromium and WebKit. */
         :fullscreen:not(#_),
         :fullscreen:not(#_) * {
             max-width: none !important; max-height: none !important;
@@ -1025,17 +701,6 @@
             position: absolute !important;
             inset: 0 !important;
             margin: auto !important;
-        }
-
-        /* blur força height fixo (80vh) nos wrappers → em fullscreen deixa preencher */
-        :fullscreen:not(#_) [data-testid="tweetPhoto"].tw-blur-bg,
-        [data-testid="tweetPhoto"].tw-blur-bg:fullscreen:not(#_),
-        :fullscreen:not(#_) [data-testid="tweetPhoto"].tw-blur-bg video,
-        :-webkit-full-screen:not(#_) [data-testid="tweetPhoto"].tw-blur-bg,
-        [data-testid="tweetPhoto"].tw-blur-bg:-webkit-full-screen:not(#_),
-        :-webkit-full-screen:not(#_) [data-testid="tweetPhoto"].tw-blur-bg video {
-            width: 100% !important;
-            height: 100% !important;
         }
 
         /* Bug do X / Chromium: popovers manuais vazios no top-layer quebram o layout
@@ -1256,21 +921,7 @@
             box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
         }
 
-        /* ===================== floating settings panel (revamp) ===================== */
-        /* FAB: círculo flat no canto inferior direito, semi-visível e acende no hover (azul do X) + gira. */
-        #tw-fab {
-            position: fixed; right: 16px; bottom: 16px;
-            z-index: 2147483646; width: 44px; height: 44px;
-            display: flex; align-items: center; justify-content: center;
-            background: var(--tw-ui-bg); color: var(--tw-ui-fg); border: 1px solid var(--tw-ui-border);
-            border-radius: 50%; cursor: pointer; opacity: .72;
-            box-shadow: 0 6px 20px var(--tw-ui-shadow);
-            transition: opacity .2s, color .15s, background .15s, border-color .15s, transform .25s;
-        }
-        #tw-fab:hover { opacity: 1; color: #fff; background: #1d9bf0; border-color: #1d9bf0; transform: rotate(40deg); }
-        #tw-fab svg { width: 21px; height: 21px; fill: currentColor; }
-
-        /* ===== settings panel — fixed size, side tabs with labels, grouped cards ===== */
+        /* ===================== settings panel in X settings navigation ===================== */
         #tw-panel {
             --k-bg: var(--tw-ui-bg); --k-fg: var(--tw-ui-fg); --k-muted: var(--tw-ui-muted); --k-border: var(--tw-ui-border);
             --k-line: var(--tw-ui-line); --k-hover: var(--tw-ui-hover); --k-input: var(--tw-ui-input); --k-track: var(--tw-ui-track);
@@ -1286,55 +937,89 @@
             transform-origin: bottom right;
         }
         #tw-panel *, #tw-panel *::before, #tw-panel *::after { box-sizing: border-box; }
-        @keyframes tw-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
-        .tw-head { display: flex; align-items: center; gap: 12px; padding: 16px 14px 12px 18px; }
-        .tw-logo { width: 36px; height: 36px; border-radius: 11px; background: var(--k-accent); display: flex; align-items: center; justify-content: center; flex: none; }
-        .tw-logo svg { width: 20px; height: 20px; fill: #fff; color: #fff; }
-        .tw-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-        .tw-titles b { font-size: 16px; font-weight: 700; line-height: 20px; color: var(--k-fg); }
-        .tw-titles small { font-size: 12px; line-height: 16px; color: var(--k-muted); }
-        .tw-x { all: unset; box-sizing: border-box; cursor: pointer; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--k-muted); transition: background .15s, color .15s; }
-        .tw-x svg { width: 20px; height: 20px; fill: currentColor; }
-        .tw-x:hover { background: var(--k-hover); color: var(--k-fg); }
-        .tw-search { padding: 0 16px 12px; border: 0; }
-        .tw-search > div { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 12px; background: var(--k-input); border: 1px solid transparent; transition: border-color .15s, background .15s; }
+        #tw-panel [hidden] { display: none !important; }
+        .tw-head {
+            display: grid; align-items: center; grid-template-columns: minmax(36px, 1fr) minmax(0, auto) minmax(36px, 1fr);
+            min-height: 64px; flex: none; padding: 8px 16px;
+        }
+        .tw-settings-title {
+            margin: 0; color: var(--k-fg); font-size: 20px; line-height: 1.2; font-weight: 700;
+            text-align: center; overflow-wrap: anywhere;
+        }
+        .tw-x, .tw-settings-back {
+            display: grid; place-items: center; box-sizing: border-box; width: 36px; height: 36px;
+            padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--k-fg); cursor: pointer;
+        }
+        .tw-x { justify-self: end; }
+        .tw-x svg, .tw-settings-back svg { width: 18px; height: 18px; fill: currentColor; }
+        .tw-x:hover, .tw-settings-back:hover { background: var(--k-hover); }
+        #tw-panel[data-tw-settings-index]:not(.tw-settings-mobile) .tw-settings-back { visibility: hidden; }
+        #tw-panel.tw-settings-context {
+            --k-bg: var(--x-modal-bg, var(--x-bg-modal, var(--tw-ui-bg)));
+            --k-fg: var(--x-fg-primary, var(--tw-ui-fg));
+            --k-muted: var(--x-fg-secondary, var(--tw-ui-muted));
+            --k-border: var(--x-border-normal, var(--tw-ui-border));
+            --k-line: var(--x-border-divider, var(--tw-ui-line));
+            --k-hover: var(--x-btn-ghost-hover, var(--tw-ui-hover));
+            --k-input: var(--x-bg-inputs, var(--tw-ui-input));
+            --k-track: var(--x-btn-tertiary-opaque, var(--tw-ui-track));
+            --k-accent: var(--x-btn-brand, #1d9bf0);
+            --k-accent-soft: var(--x-brand-subtle, color-mix(in srgb, var(--k-accent) 14%, var(--k-bg)));
+            --k-card: var(--x-bg-quaternary, color-mix(in srgb, var(--k-fg) 4%, var(--k-bg)));
+            position: absolute; inset: 0; z-index: 1;
+            width: 100%; max-width: 100%; height: 100%; max-height: 100%;
+            transform: none; transform-origin: top left;
+            border: 0; border-radius: 0; box-shadow: none;
+            font-family: inherit;
+        }
+        [data-tw-settings-suspended] { display: none !important; }
+        .tw-search { padding: 0 20px 12px; flex: none; }
+        .tw-search > div { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 22px; background: var(--k-input); border: 1px solid transparent; }
         .tw-search > div:focus-within { border-color: var(--k-accent); background: var(--k-bg); }
-        .tw-search svg { width: 17px; height: 17px; fill: var(--k-muted); color: var(--k-muted); flex: none; }
+        .tw-search svg { width: 17px; height: 17px; fill: var(--k-muted); color: var(--k-muted); }
         .tw-search input { all: unset; flex: 1; min-width: 0; color: var(--k-fg); font: inherit; }
         .tw-search input::placeholder { color: var(--k-muted); }
-        .tw-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 188px 1fr; border-top: 1px solid var(--k-line); }
-        .tw-rail { display: flex; flex-direction: column; gap: 2px; padding: 12px 10px; border-right: 1px solid var(--k-line); overflow-y: auto; scrollbar-width: none; }
-        .tw-tab { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 10px; line-height: 1.25; border-radius: 10px; color: var(--k-muted); cursor: pointer; font-size: 13.5px; font-weight: 600; transition: background .15s, color .15s; }
-        .tw-tab svg { width: 19px; height: 19px; fill: currentColor; flex: none; }
-        .tw-tab span { min-width: 0; overflow-wrap: anywhere; }
-        .tw-tab:hover { background: var(--k-hover); color: var(--k-fg); }
-        .tw-tab.active { background: var(--k-accent-soft); color: var(--k-accent); }
-        .tw-tab:focus-visible, .tw-x:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 1px; }
-        .tw-content { min-width: 0; overflow-y: auto; padding: 16px 16px 20px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--k-track) transparent; }
-        .tw-content::-webkit-scrollbar { width: 8px; }
-        .tw-content::-webkit-scrollbar-thumb { background: var(--k-track); border-radius: 99px; border: 2px solid var(--k-bg); }
-        .tw-sec { display: none; }
-        .tw-sec { margin-bottom: 24px; }
-        .tw-sec-title { margin: 0 0 10px 2px; padding: 0; font-size: 17px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--k-fg); background: none; border: 0; }
-        .tw-card { background: var(--k-card); border: 1px solid var(--k-line); border-radius: 14px; overflow: hidden; }
-        .tw-card > * { margin: 0 !important; border-radius: 0 !important; }
-        .tw-card > * + * { border-top: 1px solid var(--k-line); }
-        .tw-empty { display: none; color: var(--k-muted); text-align: center; padding: 48px 16px; font-size: 14px; }
-        .tw-foot { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--k-line); }
-        .tw-reset { all: unset; cursor: pointer; color: var(--k-muted); font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 10px; transition: background .15s, color .15s; }
-        .tw-reset:hover { color: #f4212e; background: rgba(244, 33, 46, .1); }
-        @media (max-width: 560px) {
-            .tw-body { grid-template-columns: 56px 1fr; }
-            .tw-tab { justify-content: center; padding: 0; }
-            .tw-tab span { display: none; }
+        .tw-content { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; padding: 8px 12px 20px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--k-track) transparent; }
+        .tw-section-index { list-style: none; padding: 0; margin: 0; }
+        .tw-section-link {
+            display: grid; align-items: center; grid-template-columns: 24px minmax(0, 1fr) 18px; gap: 14px;
+            width: 100%; min-height: 52px; padding: 8px 14px; border: 0; border-radius: 10px;
+            background: transparent; color: var(--k-fg); font: inherit; font-weight: 600; text-align: start; cursor: pointer;
         }
+        .tw-section-link:hover { background: var(--k-hover); }
+        .tw-section-link svg { display: block; width: 20px; height: 20px; fill: currentColor; }
+        .tw-section-chevron svg { width: 17px; height: 17px; color: var(--k-muted); }
+        .tw-section-link:focus-visible, .tw-x:focus-visible, .tw-settings-back:focus-visible,
+        .tw-reset:focus-visible, .tw-backup-action:focus-visible {
+            outline: 2px solid var(--k-accent); outline-offset: -2px;
+        }
+        .tw-subsection:not([hidden]) ~ .tw-subsection:not([hidden]) {
+            border-block-start: 1px solid var(--k-line); margin-block-start: 16px; padding-block-start: 12px;
+        }
+        .tw-sec + .tw-sec { margin-top: 20px; }
+        .tw-sec-title { margin: 12px 14px 4px; font-size: 15px; line-height: 1.3; color: var(--k-fg); }
+        .tw-result-title { font-size: 17px; }
+        .tw-empty { color: var(--k-muted); text-align: center; padding: 32px 16px; }
+        .tw-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 16px; border-top: 1px solid var(--k-line); }
+        :is(.tw-reset, .tw-backup-action) {
+            all: unset; cursor: pointer; color: var(--k-fg); font-size: 13px; font-weight: 600; padding: 8px 10px; border-radius: 10px;
+        }
+        .tw-reset { color: var(--k-muted); }
+        .tw-reset:hover { color: #f4212e; background: rgba(244, 33, 46, .1); }
+        .tw-backup-action:hover { background: var(--k-hover); }
+        .tw-backup-action:disabled { opacity: .55; cursor: default; }
+        .tw-backup-status { flex-basis: 100%; margin: 0; color: var(--k-fg); font-size: 13px; }
+        .tw-backup-status:not(:empty) { padding: 4px 10px; }
 
         #tw-panel { display: none; }
-        #tw-panel.open { display: flex; animation: tw-pop .16s cubic-bezier(.2, .7, .3, 1); }
+        #tw-panel.open { display: flex; }
 
         .tw-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 10px 14px; cursor: pointer; transition: background .12s; }
-        .tw-row:hover { background: var(--k-hover); }
+        .tw-row:hover { background: var(--k-hover); border-radius: 8px; }
         .tw-rowlbl { flex: 1; min-width: 0; color: var(--k-fg); }
+        .tw-option-title, .tw-option-description { display: block; }
+        .tw-option-description { color: var(--k-muted); font-size: 13px; line-height: 1.4; margin-block-start: 4px; }
+        [data-tw-account-settings-entry]:hover { background: var(--x-hover-subtle, var(--x-btn-ghost-hover, transparent)); }
         .tw-row select { background: var(--k-input); color: var(--k-fg); border: 1px solid var(--k-border); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
         .tw-row.dim, .tw-slider.dim { opacity: .4; pointer-events: none; }
 
@@ -1381,6 +1066,13 @@
         .tw-sbm-act:hover { background: var(--k-accent-soft); color: var(--k-accent); }
         .tw-sbm-act:focus-visible { opacity: 1; outline: 2px solid var(--k-accent); }
         .tw-sbm-act svg { width: 19px; height: 19px; fill: currentColor; }
+        .tw-sbm-slot { height: auto; min-height: 48px; padding: 8px; flex-wrap: wrap; }
+        .tw-sbm-slot > span { flex: 1 0 100%; }
+        .tw-sbm-slot select {
+            flex: 1; min-width: 0; color: var(--k-fg); background: var(--k-input);
+            border: 1px solid var(--k-line); border-radius: 8px; padding: 6px; font: inherit;
+        }
+        .tw-sbm > [role="status"]:empty { position: absolute; }
         .tw-sbm-tip { color: var(--k-muted); font-size: 12px; line-height: 1.45; margin: -4px 2px 0; }
 
         /* toast de feedback (ex.: "Link copiado") */
@@ -1394,37 +1086,276 @@
         #tw-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     `);
 
+    // Current X uses a named app frame, a two-track outer grid, and a main/aside grid.
+    // Match the structural utility tokens so these rules apply as the grids mount.
+    const APP_FRAME = '[class~="group/app-frame"]';
+    const APP_MAIN = 'main[class~="max-w-(--x-main-column-width)"]';
+    const READING_FRAME = APP_FRAME + ':has(> div > div > ' + APP_MAIN + ')';
+    const APP_RAIL = APP_FRAME + ' [class~="[transition-property:--x-sidebar-open]"]';
+    const APP_GRID = APP_FRAME + ' > div:has(> div > ' + APP_MAIN + ')';
+    const APP_ROW = APP_GRID + ' > div:has(> ' + APP_MAIN + ')';
+    const LEGACY_COLUMN = '[data-testid="primaryColumn"]';
+    const LEGACY_SIDEBAR = '[data-testid="sidebarColumn"]';
+    const LEGACY_MAIN = 'main[role="main"]:has(' + LEGACY_COLUMN + ')';
+    const LEGACY_SHELL = 'div:has(> header[role="banner"]):has(> main[role="main"] ' + LEGACY_COLUMN + ')';
+    const LEGACY_ROW = LEGACY_MAIN + ' div:has(> ' + LEGACY_COLUMN + ')';
+    const READING_COLUMN = APP_ROW + ' > ' + APP_MAIN + ', ' + LEGACY_MAIN + ' ' + LEGACY_COLUMN;
+    const LEGACY_COMPOSE = ':is([data-testid="SideNav_NewTweet_Button"], a[href$="/compose/post"], a[href$="/compose/tweet"])';
+    const COMPOSE_BUTTON = ':is(' + APP_RAIL + ' #sidebar-compose-post, header[role="banner"] ' + LEGACY_COMPOSE + ')';
+    const MINIMAL_COMPOSE = COMPOSE_BUTTON + ':has(> .tw-compose-content)';
+    // Some of X's text utilities inline the default size while keeping their line-height token.
+    const RIGHT_TEXT_SIZES = {
+        body: [15, 20], headline1: [20, 24], headline2: [17, 20],
+        subtext1: [14, 16], subtext2: [13, 16], subtext3: [11, 14],
+    };
+
+    addStyle(`
+        /* Keep the native sticky rail and its width-dependent buttons and labels. */
+        ${APP_RAIL} {
+            transition-property: none !important;
+        }
+        html.tw-hideLeftSidebar ${APP_RAIL} {
+            --x-sidebar-open: 0 !important;
+        }
+        ${APP_RAIL} nav:has(+ div > #sidebar-compose-post > .tw-compose-content) { padding-block-end: 0 !important; }
+        ${MINIMAL_COMPOSE} {
+            box-sizing: border-box;
+            display: flex !important; align-items: center; justify-content: flex-start;
+            min-inline-size: 48px; inline-size: 48px !important;
+            min-block-size: 48px; block-size: 48px !important;
+            padding-inline: 12px !important;
+            background: transparent !important; border-color: transparent !important;
+            color: var(--x-fg-primary, var(--tw-ui-fg)) !important;
+            overflow: hidden; font-size: 0;
+        }
+        ${APP_RAIL} #sidebar-compose-post:has(> .tw-compose-content) {
+            inline-size: calc(48px + (100% - 48px) * var(--x-sidebar-expanded, 0)) !important;
+        }
+        ${MINIMAL_COMPOSE}:hover {
+            background-color: var(--x-btn-ghost-hover, var(--tw-ui-hover)) !important;
+        }
+        ${MINIMAL_COMPOSE}:focus-visible {
+            outline: 2px solid currentColor; outline-offset: 2px;
+        }
+        ${MINIMAL_COMPOSE} > :not(.tw-compose-content) { display: none !important; }
+        ${MINIMAL_COMPOSE} > .tw-compose-content {
+            display: flex !important; align-items: center;
+            font-size: 20px; font-weight: 700; line-height: 24px;
+            color: inherit; pointer-events: none; white-space: nowrap;
+        }
+        .tw-compose-content > svg {
+            flex: none; width: 24px; height: 24px; fill: currentColor;
+        }
+        .tw-compose-content > .tw-compose-label {
+            display: block !important; overflow: hidden;
+            max-inline-size: calc(170px * var(--x-sidebar-expanded, 0));
+            margin-inline-start: calc(12px * var(--x-sidebar-expanded, 0));
+            visibility: hidden;
+        }
+        ${APP_RAIL} .tw-compose-label {
+            visibility: visible; opacity: var(--x-sidebar-expanded, 0);
+        }
+        @media (min-width: 1265px) {
+            html:not(.tw-hideLeftSidebar) header[role="banner"] ${LEGACY_COMPOSE}:not(#sidebar-compose-post):has(> .tw-compose-content) {
+                --x-sidebar-expanded: 1;
+                inline-size: 100% !important;
+            }
+            html:not(.tw-hideLeftSidebar) header[role="banner"] ${LEGACY_COMPOSE}:not(#sidebar-compose-post) .tw-compose-label {
+                visibility: visible;
+            }
+        }
+
+        html.tw-hideRightSidebar:not(.tw-native-workspace) ${APP_ROW} > aside,
+        html.tw-hideRightSidebar:not(.tw-native-workspace) ${LEGACY_ROW} > ${LEGACY_SIDEBAR} {
+            display: none !important;
+        }
+
+        html.tw-reading-layout ${APP_GRID} {
+            --tw-reading-max: 600px;
+            --tw-right-space: 0px;
+            --tw-column-gap: 16px;
+            grid-template-columns: auto minmax(0, calc(var(--tw-reading-max) + var(--tw-right-space))) !important;
+        }
+        html.tw-wide ${READING_FRAME} {
+            max-width: none !important;
+        }
+        html.tw-wide ${APP_GRID} {
+            --tw-reading-max: var(--tw-center-max);
+        }
+        html.tw-reading-layout ${APP_ROW} {
+            grid-template-columns: minmax(0, 1fr) !important;
+        }
+        html.tw-reading-layout ${APP_ROW} > ${APP_MAIN} {
+            --x-main-column-width: var(--tw-reading-max) !important;
+            --x-timeline-max-width: var(--tw-reading-max) !important;
+        }
+        @media (min-width: 640px) {
+            html.tw-reading-layout ${APP_GRID} { column-gap: var(--tw-column-gap) !important; }
+        }
+        @media (min-width: 1000px) {
+            html.tw-reading-layout ${READING_FRAME} {
+                box-sizing: border-box !important;
+                padding-inline-start: max(24px, var(--safe-area-start, 0px)) !important;
+                padding-inline-end: max(24px, var(--safe-area-end, 0px)) !important;
+            }
+        }
+        @media (min-width: 1024px) {
+            html.tw-hideRightSidebar.tw-reading-layout ${READING_FRAME} {
+                padding-inline-end: max(48px, var(--safe-area-end, 0px)) !important;
+            }
+            html.tw-wide:not(.tw-hideRightSidebar) ${APP_GRID} {
+                --tw-right-width: min(340px, 28vw);
+                --tw-right-space: calc(var(--tw-right-width) + var(--tw-column-gap));
+            }
+            html.tw-wide:not(.tw-hideRightSidebar) ${APP_ROW} {
+                grid-template-columns: minmax(0, 1fr) var(--tw-right-width) !important;
+                column-gap: var(--tw-column-gap) !important;
+            }
+            ${APP_ROW} > aside :has(> form[role="search"]),
+            ${LEGACY_SIDEBAR} :has(> form[role="search"]) {
+                display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) 40px; column-gap: 8px;
+            }
+            html.tw-reading-layout ${APP_ROW} > aside [class~="[--sidebar-pad:--spacing(6)]"] {
+                --sidebar-pad: 12px !important;
+            }
+        }
+        @media (width < 1024px) {
+            .tw-sidebar-toggle-right { display: none !important; }
+            html.tw-wide ${LEGACY_ROW} > ${LEGACY_SIDEBAR} { display: none !important; }
+        }
+        @media (width < 1280px) {
+            ${APP_FRAME} .tw-sidebar-toggle-left { display: none !important; }
+        }
+        @media (width < 1000px) {
+            .tw-sidebar-toggle-left { display: none !important; }
+        }
+
+        /* Legacy X places its primary and sidebar test IDs inside main. */
+        @media (min-width: 1000px) {
+            html.tw-reading-layout ${LEGACY_SHELL} {
+                display: flex !important;
+                width: 100% !important;
+                max-width: none !important;
+                justify-content: center !important;
+            }
+            html.tw-reading-layout ${LEGACY_SHELL} > header[role="banner"] {
+                flex: 0 0 auto !important;
+            }
+            html.tw-reading-layout ${LEGACY_SHELL} > main[role="main"] {
+                flex: 0 1 auto !important;
+                min-width: 0 !important;
+                width: calc(var(--tw-legacy-center) + var(--tw-legacy-right, 0px)) !important;
+                max-width: none !important;
+                --tw-legacy-center: 600px;
+            }
+            html.tw-wide ${LEGACY_SHELL} > main[role="main"] {
+                --tw-legacy-center: var(--tw-center-max);
+            }
+            html.tw-reading-layout ${LEGACY_MAIN} div:has(${LEGACY_COLUMN}) {
+                box-sizing: border-box !important;
+                width: 100% !important;
+                min-width: 0 !important;
+                max-width: none !important;
+            }
+            html.tw-reading-layout ${LEGACY_ROW} {
+                display: grid !important;
+                grid-template-columns: minmax(0, 1fr) var(--tw-legacy-right, 0px) !important;
+            }
+            html.tw-reading-layout ${LEGACY_ROW} > :is(${LEGACY_COLUMN}, ${LEGACY_SIDEBAR}) {
+                box-sizing: border-box !important;
+                width: 100% !important;
+                min-width: 0 !important;
+                max-width: none !important;
+                margin-inline: 0 !important;
+            }
+            html.tw-wide ${LEGACY_COLUMN} div:has(> section) { max-width: none !important; }
+        }
+        @media (min-width: 1024px) {
+            html.tw-wide:not(.tw-hideRightSidebar) ${LEGACY_MAIN} {
+                --tw-legacy-right: min(340px, 28vw);
+            }
+            html.tw-hideRightSidebar.tw-reading-layout ${LEGACY_SHELL} {
+                box-sizing: border-box !important;
+                padding-inline-end: 48px !important;
+            }
+        }
+    `);
+
+    addStyle(`
+        html.tw-centerFont main :is(span, time, input, textarea, [dir]):not(:has(*)):not(:is([data-testid="tweetText"] *)) {
+            font-size: calc(1em * var(--tw-center-scale, 1)) !important; line-height: 1.3 !important;
+        }
+        html.tw-centerFont main svg { font-size: calc(1em * var(--tw-center-scale, 1)) !important; }
+        html.tw-leftFont nav[aria-label="Principal"] :is(span, time):not(:has(*)) {
+            font-size: calc(1em * var(--tw-left-scale, 1)) !important;
+        }
+        html.tw-rightFont ${APP_ROW} > aside { font-size: calc(1em * var(--tw-right-scale)) !important; }
+        ${Object.entries(RIGHT_TEXT_SIZES).map(([name, [size, line]]) => `
+            html.tw-rightFont ${APP_ROW} > aside .text-${name} {
+                font-size: calc(var(--text-${name}, ${size / 16}rem) * var(--tw-right-scale)) !important;
+                line-height: calc(var(--text-${name}--line-height, ${line / 16}rem) * var(--tw-right-scale)) !important;
+            }
+        `).join("")}
+        html.tw-hidePremiumRight aside [data-tw-right-card="premium"],
+        html.tw-hideTrending aside [data-tw-right-card="trending"],
+        html.tw-hideWhoToFollow aside [data-tw-right-card="follow"] { display: none !important; }
+        html.tw-hideSports aside [data-tw-sport="card"] { display: none !important; }
+        html.tw-home.tw-hideForYou main [role="tablist"] [role="tab"]:first-child { display: none !important; }
+        html.tw-hideForYou [data-tw-for-you] { display: none !important; }
+    `);
+
     // ===================================================================== //
     //  Apply settings — flip the html classes + run the JS-driven features   //
     // ===================================================================== //
-    const isHome = () => location.pathname === "/home" || location.pathname === "/";
-    // telas de dois painéis do X (configurações, mensagens, Grok) têm layout próprio: a largura ampla
-    // esticava a lista e o detalhe como se fossem timeline + sidebar e quebrava a página
-    const isTwoPane = () => /^\/(settings|messages|i\/chat|i\/grok)(\/|$)/.test(location.pathname);
+    const isHomePath = (path) => path === "/home" || path === "/";
+    const isHome = () => isHomePath(location.pathname);
+    const isSettingsRoute = (path) => /^\/settings(?:\/|$)/.test(path);
+    const isWorkspaceRoute = (path) => /^\/(messages|i\/chat|i\/grok)(\/|$)/.test(path);
+    const centerWidthSetting = ITEMS.find(({ key }) => key === "centerW");
+    const centerMax = () => Math.min(centerWidthSetting.max, Math.max(centerWidthSetting.min,
+        Number(settings.centerW) || centerWidthSetting.def));
+    let layoutPath, backgroundPath = location.pathname;
+    function syncLayoutRoute() {
+        layoutPath = location.pathname;
+        const settingsRoute = isSettingsRoute(layoutPath);
+        if (!settingsRoute) backgroundPath = layoutPath;
+        const classes = document.documentElement.classList;
+        // X changes the URL for settings overlays but keeps the reading frame underneath.
+        const nativeWorkspace = isWorkspaceRoute(backgroundPath) ||
+            (settingsRoute && !document.querySelector(READING_FRAME));
+        classes.toggle("tw-home", isHomePath(backgroundPath) && !nativeWorkspace);
+        classes.toggle("tw-native-workspace", nativeWorkspace);
+        classes.toggle("tw-wide", !nativeWorkspace && !!settings.wide);
+        classes.toggle("tw-reading-layout", !nativeWorkspace && !!(settings.wide || settings.hideRightSidebar));
+    }
+    function applyLayoutPreferences() {
+        const root = document.documentElement;
+        root.classList.toggle("tw-hideLeftSidebar", !!settings.hideLeftSidebar);
+        root.style.setProperty("--tw-center-max", centerMax() + "px");
+        syncLayoutRoute();
+    }
+
     function applySettings() {
         const de = document.documentElement;
         if (settings.ageBypass) installAgeBypass();   // liga ao vivo (idempotente); efeito total só após reload
-        de.classList.toggle("tw-home", isHome());     // scopes the "For You" hide to the home timeline
         HIDE_KEYS.forEach((k) => de.classList.toggle("tw-" + k, !!settings[k]));
-        de.classList.toggle("tw-wide", !!settings.wide && !isTwoPane());
-        de.classList.toggle("tw-hideLeftSidebar", !!settings.hideLeftSidebar);
+        applyLayoutPreferences();
+        syncCompactAccountMenuTrigger();
         de.classList.toggle("tw-centerFont", !!settings.centerFont);   // 3 regiões, MESMO modelo de % (calc(1em*scale) no texto-folha): central / esquerda / direita
         de.classList.toggle("tw-leftFont", !!settings.leftFont);
-        de.classList.toggle("tw-rightFont", !!settings.rightFont);
+        de.classList.toggle("tw-rightFont", settings.rightScale > 100);
         de.style.setProperty("--tw-center-scale", String((settings.centerScale || 120) / 100));
         de.style.setProperty("--tw-left-scale", String((settings.leftScale || 120) / 100));
-        de.style.setProperty("--tw-right-scale", String((settings.rightScale || 120) / 100));
-        de.style.setProperty("--tw-media-h", (settings.mediaHeight || 80) + "vh");
+        de.style.setProperty("--tw-right-scale", String(settings.rightScale / 100));
         syncTheme();
-        applyWidth();
-        applyBlurMedia();
+        markRightCards();
+        markSports();
+        syncHomeTabs();
         hideDiscover(true);   // mudança de setting → re-aplica display em todas as células "discover"
         applySidebar();       // gerenciador da sidebar (esconde/move/injeta itens conforme navConfig)
         applyBookmarksClasses();
+        syncComposeButton();
         syncSidebarButtons();
-        // applyHomeTab() NÃO entra aqui: applySettings roda a CADA controle do painel, então forçaria
-        // "Seguindo" de volta toda vez que você mexe em qualquer ajuste estando na home. Vai só na nav
-        // (scheduleHomeTab) e nos dois controles que realmente importam (homeDefault/hideForYou).
     }
 
     // ---- TEMA: o X pinta a cor da paleta no <body> (branco / #15202b / preto) ---------------- //
@@ -1437,335 +1368,123 @@
         if (document.documentElement.dataset.twTheme !== theme) document.documentElement.dataset.twTheme = theme;
     }
 
-    // ---- LARGURA: shell = laterais + coluna central (px), centrado --------- //
-    const SIDE_BASE = 350;
-    const GAP = 20;
-    const TIMELINE_HARD = 320;
-    let centerW = 700;
-    function applyWidth() {
-        centerW = Math.min(2400, Math.max(320, Number(settings.centerW) || 700));
-        colsKey = "";   // centerW mudou → applyColumns recalcula e reescreve --tw-center-w (capado à janela)
-        markShell();
-        applyColumns();
-        widthHint();
+    const sidebarToggles = {};
+    function sidebarToggle(side, preference) {
+        let button = sidebarToggles[side];
+        if (!button) {
+            button = sidebarToggles[side] = el("button", {
+                id: "tw-toggle-" + side + "-btn",
+                class: "tw-sidebar-toggle tw-sidebar-toggle-" + side,
+                type: "button",
+                onclick: () => {
+                    settings[preference] = !settings[preference];
+                    save();
+                    applySettings();
+                },
+            });
+        }
+        const expanded = String(!settings[preference]);
+        if (button.getAttribute("aria-expanded") === expanded) return button;
+        const label = (settings[preference] ? "Expandir barra " : "Recolher barra ") + (side === "left" ? "esquerda" : "direita");
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-expanded", expanded);
+        const arrow = ((side === "left") === !settings[preference]) ? "M15 9l-3 3 3 3" : "M12 9l3 3-3 3";
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+            '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="' +
+            (side === "left" ? "M8 5v14 " : "M16 5v14 ") + arrow + '"/></svg>';
+        return button;
     }
 
-    let colsKey = "", latW = 748;
-    function applyColumns() {
-        const de = document.documentElement;
-        measureNav();
-        measureSide();
-
-        const isLeftHidden = !!settings.hideLeftSidebar;
-        const isRightHidden = !!settings.hideRightSidebar;
-
-        const effectiveNavW = isLeftHidden ? 88 : navW;
-        const leftGap = isLeftHidden ? 28 : GAP;
-        const fits = window.innerWidth >= effectiveNavW + leftGap + TIMELINE_HARD + GAP + sideW;   // a sidebar CABE nesta janela
-        const roomy = !isRightHidden && fits;
-        const effectiveSideW = roomy ? sideW : 0;
-        const rightGap = roomy ? GAP : 0;
-
-        // Limita ao que realmente cabe na viewport para evitar qualquer overflow horizontal
-        const maxAvailCenter = Math.max(TIMELINE_HARD, window.innerWidth - (effectiveNavW + leftGap + (roomy ? (rightGap + effectiveSideW) : 0)) - 32);
-        const effCenterW = Math.min(centerW, maxAvailCenter);
-        const shellW = effectiveNavW + leftGap + effCenterW + (roomy ? (rightGap + effectiveSideW) : 0);
-
-        const key = effectiveNavW + "|" + effectiveSideW + "|" + effCenterW + "|" + roomy + "|" + isLeftHidden + "|" + isRightHidden + "|" + leftGap + "|" + fits;
-        if (key === colsKey) return;
-        colsKey = key;
-        latW = effectiveNavW + (roomy ? (GAP + effectiveSideW) : 0);
-
-        de.classList.toggle("tw-nosb", !roomy);
-        de.classList.toggle("tw-sbnofit", !fits);
-        de.classList.toggle("tw-hideLeftSidebar", isLeftHidden);
-        de.classList.toggle("tw-hideRightSidebar", isRightHidden || !roomy);
-
-        de.style.setProperty("--tw-navcol-w", effectiveNavW + "px");
-        de.style.setProperty("--tw-side-w", effectiveSideW + "px");
-        de.style.setProperty("--tw-left-gap", leftGap + "px");
-        de.style.setProperty("--tw-gap", GAP + "px");
-        de.style.setProperty("--tw-shell-w", Math.round(shellW) + "px");
-        de.style.setProperty("--tw-center-w", Math.round(effCenterW) + "px");
-
-        syncSidebarButtons();
+    const nativeComposeLabels = new WeakMap();
+    function syncComposeButton() {
+        for (const button of document.querySelectorAll(COMPOSE_BUTTON)) {
+            const content = button.querySelector(":scope > .tw-compose-content");
+            if (!settings.minimalCompose) {
+                if (nativeComposeLabels.has(button) && button.getAttribute("aria-label") === "Novo post") {
+                    const label = nativeComposeLabels.get(button);
+                    if (label === null) button.removeAttribute("aria-label");
+                    else button.setAttribute("aria-label", label);
+                }
+                nativeComposeLabels.delete(button);
+                content?.remove();
+                continue;
+            }
+            const label = button.getAttribute("aria-label");
+            if (label !== "Novo post" || !nativeComposeLabels.has(button)) {
+                nativeComposeLabels.set(button, label);
+                button.setAttribute("aria-label", "Novo post");
+            }
+            if (content) continue;
+            const icon = button.querySelector("svg");
+            const decoration = el("span", { class: "tw-compose-content", "aria-hidden": "true" });
+            if (icon) {
+                const copy = icon.cloneNode(true);
+                copy.removeAttribute("id");
+                decoration.append(copy);
+            } else {
+                decoration.innerHTML = '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M6 3v8M2 7h8m4 1 4 4m-9 8-4 1 1-4L17 6a2.8 2.8 0 0 1 4 4Z"/></svg>';
+            }
+            decoration.append(el("span", { class: "tw-compose-label" }, "Novo post"));
+            button.append(decoration);
+        }
     }
 
-    // Botões nos divisores estilo Reddit (em cima das linhas divisórias da timeline)
     function syncSidebarButtons() {
-        const primary = document.querySelector('[data-testid="primaryColumn"]');
-        if (!primary) return;
-
-        let track = primary.querySelector(".tw-divider-track");
-        if (!track) {
-            track = el("div", { class: "tw-divider-track" });
-            const bar = el("div", { class: "tw-divider-bar" });
-
-            const leftBtn = el("button", {
-                id: "tw-toggle-left-btn",
-                class: "tw-divider-btn tw-divider-btn-left",
-                type: "button",
-                onclick: (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    settings.hideLeftSidebar = !settings.hideLeftSidebar;
-                    save();
-                    applySettings();
-                }
-            });
-
-            const rightBtn = el("button", {
-                id: "tw-toggle-right-btn",
-                class: "tw-divider-btn tw-divider-btn-right",
-                type: "button",
-                onclick: (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    settings.hideRightSidebar = !settings.hideRightSidebar;
-                    save();
-                    applySettings();
-                }
-            });
-
-            bar.append(leftBtn, rightBtn);
-            track.append(bar);
-            primary.prepend(track);
+        const rail = document.querySelector(APP_RAIL + ', header[role="banner"]:has(nav)');
+        if (rail) {
+            const left = sidebarToggle("left", "hideLeftSidebar");
+            const account = findAccountMenuTrigger();
+            if (rail.contains(account)) {
+                if (account.previousElementSibling !== left) account.before(left);
+            } else if (left.parentElement !== rail) rail.append(left);
         }
 
-        // Ícone de painel: o lado aberto aparece preenchido
-        const panelIcon = (side, open) => {
-            const line = side === "left" ? 9 : 15;
-            const fill = side === "left"
-                ? "M6 4h3v16H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"
-                : "M15 4h3a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3z";
-            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">' +
-                '<rect x="3" y="4" width="18" height="16" rx="3"/>' +
-                `<line x1="${line}" y1="4" x2="${line}" y2="20"/>` +
-                (open ? `<path d="${fill}" fill="currentColor" stroke="none"/>` : "") +
-                "</svg>";
-        };
-        const setIcon = (button, side, open) => {
-            const key = side + open;
-            if (button.dataset.icon === key) return;
-            button.dataset.icon = key;
-            button.innerHTML = panelIcon(side, open);
-        };
-
-        const leftBtn = document.getElementById("tw-toggle-left-btn");
-        if (leftBtn) {
-            setIcon(leftBtn, "left", !settings.hideLeftSidebar);
-            leftBtn.title = settings.hideLeftSidebar ? "Expandir menu lateral" : "Recolher menu lateral (apenas ícones)";
-            leftBtn.setAttribute("aria-label", leftBtn.title);
-        }
-
-        const rightBtn = document.getElementById("tw-toggle-right-btn");
-        if (rightBtn) {
-            setIcon(rightBtn, "right", !settings.hideRightSidebar);
-            rightBtn.title = settings.hideRightSidebar ? "Expandir barra lateral" : "Recolher barra lateral";
-            rightBtn.setAttribute("aria-label", rightBtn.title);
-        }
-
-        ensurePostButtonText();
-
-        // Remove botões antigos do DOM se existirem
-        ["tw-close-left-btn", "tw-open-left-btn", "tw-sb-close-wrap", "tw-open-right-btn"].forEach((id) => {
-            const oldEl = document.getElementById(id);
-            if (oldEl) oldEl.remove();
-        });
-    }
-
-    // Garante que o botão Postar nunca perca seu texto ao expandir a sidebar
-    function ensurePostButtonText() {
-        const isLeftHidden = !!settings.hideLeftSidebar;
-        const postBtn = document.querySelector('header[role="banner"] [data-testid="SideNav_NewTweet_Button"], header[role="banner"] a[href$="/compose/post"], header[role="banner"] a[href$="/compose/tweet"]');
-        if (!postBtn) return;
-
-        let fb = postBtn.querySelector(".tw-post-fallback-label");
-
-        // abaixo de 1265px a nav nativa é só ícones: o botão é a pena, não pode ganhar texto
-        if (isLeftHidden || window.innerWidth < 1265) {
-            if (fb) fb.remove();
+        const primary = document.documentElement.classList.contains("tw-native-workspace")
+            ? null
+            : document.querySelector(READING_COLUMN);
+        if (!primary) {
+            sidebarToggles.right?.remove();
             return;
         }
 
-        // Calcula cor de contraste adequada ao fundo do botão (ou tema do X)
-        let textColor = "#0f1419";
-        try {
-            const bg = window.getComputedStyle(postBtn).backgroundColor || "";
-            const m = bg.match(/\d+/g);
-            if (m && m.length >= 3) {
-                const lum = 0.299 * Number(m[0]) + 0.587 * Number(m[1]) + 0.114 * Number(m[2]);
-                if (lum <= 150) textColor = "#ffffff";
-            } else {
-                const bodyBg = window.getComputedStyle(document.body).backgroundColor || "";
-                if (!bodyBg.includes("0, 0, 0") && !bodyBg.includes("21, 32, 43")) textColor = "#ffffff";
+        const sidebar = primary.parentElement.querySelector(
+            primary.matches(APP_MAIN) ? ":scope > aside" : ":scope > " + LEGACY_SIDEBAR,
+        );
+        const search = sidebar?.querySelector('form[role="search"]');
+        const right = sidebarToggle("right", "hideRightSidebar");
+        const restoreFocus = document.activeElement === right;
+        let dock = primary.querySelector(":scope > .tw-sidebar-toggle-dock");
+        if (sidebar && !settings.hideRightSidebar) {
+            const host = search?.parentElement || sidebar;
+            if (right.parentElement !== host) {
+                if (search) search.after(right);
+                else host.prepend(right);
             }
-        } catch (e) {}
-
-        // Força cor de contraste nos spans nativos do botão para evitar texto branco sobre fundo branco
-        const spans = postBtn.querySelectorAll("span:not(.tw-post-fallback-label)");
-        let hasVisibleNativeText = false;
-        spans.forEach((s) => {
-            const txt = (s.textContent || "").trim();
-            if (txt) {
-                s.style.setProperty("color", textColor, "important");
-                if (s.offsetWidth > 0 && s.offsetHeight > 0) {
-                    try {
-                        const st = window.getComputedStyle(s);
-                        if (st.display !== "none" && st.visibility !== "hidden" && st.opacity !== "0") {
-                            hasVisibleNativeText = true;
-                        }
-                    } catch (e) {
-                        hasVisibleNativeText = true;
-                    }
-                }
+            dock?.remove();
+        } else {
+            if (!dock) {
+                dock = el("div", { class: "tw-sidebar-toggle-dock" });
+                primary.prepend(dock);
             }
-        });
-
-        // Se o texto nativo não estiver visível (ex: breakpoint de tela ou React unmounted), exibe fallback centralizado
-        if (!hasVisibleNativeText) {
-            postBtn.style.setProperty("position", "relative", "important");
-            if (!fb) {
-                fb = el("span", { class: "tw-post-fallback-label" }, "Postar");
-                postBtn.appendChild(fb);
-            }
-            fb.style.cssText = "position: absolute !important; inset: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; font-weight: 700 !important; font-size: 17px !important; color: " + textColor + " !important; pointer-events: none !important; z-index: 10 !important; user-select: none !important;";
-        } else if (fb) {
-            fb.remove();
+            if (right.parentElement !== dock) dock.append(right);
         }
+        if (restoreFocus && document.activeElement !== right) right.focus({ preventScroll: true });
     }
 
-    // Se a janela não comporta a largura pedida, a coluna central encolhe até caber (o CSS faz
-    // isso sozinho). O chip do painel mostra "900 → 740" nesse caso, senão o slider pareceria
-    // quebrado — "arrasto e não muda nada".
     let widthValEl = null, widthInputEl = null;
-    const syncWidthUI = () => { if (widthInputEl) widthInputEl.value = String(settings.centerW); };
-    function widthHint() {
-        if (!widthValEl) return;
-        const eff = Math.max(TIMELINE_HARD, Math.min(centerW, window.innerWidth - latW));
-        const capped = eff < centerW - 2;
-        widthValEl.textContent = capped ? centerW + " → " + Math.round(eff) : String(centerW);
-        widthValEl.title = capped
-            ? "Nesta janela cabem " + Math.round(eff) + "px de coluna central; o resto é a nav e a sidebar."
-            : "";
-    }
-    // resize também cobre "arrastei a janela pro outro monitor": syncScreen troca o perfil de
-    // largura e o painel é re-sincronizado com o valor daquela tela.
-    window.addEventListener("resize", debounce(() => {
-        if (syncScreen()) { syncWidthUI(); applyWidth(); return; }
-        applyColumns(); widthHint();
-    }, 120));
-
-    // Largura REAL da nav → --tw-nav-w. Mede a caixa FIXA que você vê (header > div > div: 275px
-    // expandida, 88px só-ícones abaixo de 1265px) — o <nav> interno é mais estreito que ela, e no
-    // modo ícones (~50px) caía fora da faixa e virava 276, reservando coluna larga pra nav estreita.
-    // Guarda: só aceita medida plausível (72–320px); fora disso a caixa herdou largura nossa.
-    let navW = 276;
-    function measureNav() {
-        const nav = document.querySelector('header[role="banner"] > div > div') || document.querySelector('header[role="banner"] nav[role="navigation"]');
-        if (!nav) return;
-        const w = Math.round(nav.getBoundingClientRect().width);
-        const use = (w >= 72 && w <= 320) ? w : 276;
-        if (use === navW) return;
-        navW = use;
-        document.documentElement.style.setProperty("--tw-nav-w", use + "px");
-    }
-
-    // Largura NATIVA da sidebar direita — é ela que define a reserva das duas colunas. Medimos
-    // (em vez de chumbar 350) porque a coluna do X carrega padding próprio, e é o total que
-    // precisa bater com o outro lado. Nunca escrevemos largura nela, então a medida não se
-    // realimenta; escondida (rect 0) ou fora da faixa plausível, fica o último valor bom.
-    let sideW = SIDE_BASE;
-    function measureSide() {
-        const sb = document.querySelector('[data-testid="sidebarColumn"]');
-        if (!sb) return;
-        const w = Math.round(sb.getBoundingClientRect().width);
-        if (w >= 260 && w <= 520) sideW = w;
-    }
-
-    // O SHELL = menor ancestral que contém a nav (header[role=banner]) E o <main>: é o nó que
-    // define onde a página começa e termina, então é nele que a largura é escrita. Achado por JS
-    // (em vez de chutar um seletor) pra sobreviver a mudanças de árvore do X. Marcamos também os
-    // ancestrais ACIMA dele (data-tw-shellup): qualquer max-width nativo lá em cima recaparia a
-    // nossa largura.
-    let shellEl = null;
-    function markShell() {
-        if (shellEl && shellEl.isConnected) return;
-        const main = document.querySelector('main[role="main"]');
-        const header = document.querySelector('header[role="banner"]');
-        if (!main || !header) return;
-        let n = main.parentElement;
-        while (n && n !== document.body && !n.contains(header)) n = n.parentElement;
-        if (!n || n === document.body || n === document.documentElement) return;   // não achou → o :has() do CSS cobre
-        document.querySelectorAll("[data-tw-shell], [data-tw-shellup], [data-tw-navcol], [data-tw-maincol]").forEach((o) => {
-            o.removeAttribute("data-tw-shell"); o.removeAttribute("data-tw-shellup");
-            o.removeAttribute("data-tw-navcol"); o.removeAttribute("data-tw-maincol");
-        });
-        shellEl = n;
-        shellEl.setAttribute("data-tw-shell", "");
-        for (let p = n.parentElement; p && p !== document.documentElement; p = p.parentElement) p.setAttribute("data-tw-shellup", "");
-        // as duas COLUNAS do shell são os filhos diretos — é neles que o flex é resolvido, mesmo
-        // que o header/main estejam um nível mais fundo (o X já mudou essa árvore antes)
-        for (const child of n.children) {
-            if (child.contains(header)) child.setAttribute("data-tw-navcol", "");
-            else if (child.contains(main)) child.setAttribute("data-tw-maincol", "");
-        }
-    }
-
-    // Tag standalone PORTRAIT media (main tweet only) so the CSS gives it a blurred
-    // backdrop. Both images and videos sit in a [data-testid="tweetPhoto"] wrapper (a
-    // video also has a nested videoPlayer) — we process only the tweetPhoto, so a video
-    // counts as one item, not two. Not marked until measurable → unrendered is retried.
-    let blurRafPending = false;
-    function applyBlurMedia(retries) {
-        if (!settings.blurMedia) return;
-        retries = retries || 0;
-        let pending = false; // alguma mídia portrait existe mas ainda não está medível/carregada
-        document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="tweetPhoto"]:not([data-tw-blur])').forEach((m) => {
-            // Pula mídia de QUOTED tweet (vive num card aninhado com cabeçalho próprio; o CSS de blur é
-            // escrito pra estrutura do tweet PRINCIPAL → no quoted ficava torto: mídia no topo + faixa preta).
-            // 2 sinais (robusto a variações de DOM — o [role=link][tabindex=0] sozinho não pegava todo layout):
-            //  (a) a mídia vem DEPOIS do 2º [data-testid="User-Name"] do article (= cabeçalho do tweet citado);
-            //  (b) ancestral [role=link][tabindex=0] (o card clicável do quoted).
-            const article = m.closest("article");
-            const names = article ? article.querySelectorAll('[data-testid="User-Name"]') : [];
-            const inQuote = (names.length >= 2 && (names[1].compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING)) || m.closest('[role="link"][tabindex="0"]');
-            if (inQuote) { m.dataset.twBlur = "skip"; return; }
-            if (article && article.querySelectorAll('[data-testid="tweetPhoto"]').length > 1) { m.dataset.twBlur = "skip"; return; }  // gallery
-            const r = m.getBoundingClientRect();
-            if (r.width < 60 || r.height < 60) { pending = true; return; }      // not laid out yet → retry next frame
-            if (r.height < r.width * 0.95) { m.dataset.twBlur = "skip"; return; }  // só landscape claro (>~5%) fica nativo; quadrado/quase-quadrado/portrait ganham blur (a margem absorve o subpixel das imagens 1:1)
-            // Portrait confirmado (a caixa de aspect do X já reserva o tamanho ANTES da imagem carregar):
-            // aplica o LAYOUT do blur JÁ, pra a imagem nascer dentro da caixa-blur (sem o pulo caixa-nativa→
-            // caixa-blur). O backdrop (--tw-img) entra quando a url estiver pronta. classList.add é idempotente.
-            const video = m.querySelector("video");
-            if (video) m.classList.add("tw-blur-video");
-            m.classList.add("tw-blur-bg");
-            let url;
-            if (video) url = video.getAttribute("poster");
-            else {
-                const bg = m.querySelector('div[style*="background-image"]');
-                const mm = bg && bg.style.backgroundImage.match(/url\(["']?(.*?)["']?\)/);
-                url = mm && mm[1];
-            }
-            if (!url) { pending = true; return; }                              // layout já aplicado; falta só o backdrop → re-tenta
-            m.style.setProperty("--tw-img", `url("${url}")`);
-            m.dataset.twBlur = "1";                                            // completo (layout + backdrop)
-        });
-        // Mídia portrait existe mas não pronta: o X seta o bg-image por STYLE inline (não dispara o
-        // observer de childList), então não dá pra contar com uma mutação pra reprocessar. Re-tenta nos
-        // próximos frames (cap ~1.5s) até medir/carregar → blur aplica assim que a imagem pinta, sem o
-        // "nativo agora, blur 2s depois". 1 cadeia de rAF por vez (blurRafPending).
-        if (pending && retries < 90 && !blurRafPending) {
-            blurRafPending = true;
-            requestAnimationFrame(() => { blurRafPending = false; applyBlurMedia(retries + 1); });
-        }
-    }
+    window.addEventListener("resize", () => {
+        if (!syncScreen()) return;
+        const value = String(centerMax());
+        document.documentElement.style.setProperty("--tw-center-max", value + "px");
+        if (widthInputEl) widthInputEl.value = value;
+        if (widthValEl) widthValEl.textContent = value;
+    });
 
     // Hide the "Discover more" / "Descubra mais" suggested-posts header cell (status
     // pages). No stable testid, so matched by heading text; tagged once per cell.
     function hideDiscover(full) {
-        document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]:not([data-tw-disc])').forEach((c) => {
+        document.querySelectorAll(PRIMARY_SEL + ' [data-testid="cellInnerDiv"]:not([data-tw-disc])').forEach((c) => {
             const h = c.querySelector('[role="heading"]');
             const disc = h && /discover more|descubra mais/i.test(h.textContent);
             c.dataset.twDisc = disc ? "hide" : "1";
@@ -1773,7 +1492,7 @@
         });
         // re-aplica em TODAS as "hide" só quando o toggle muda (full) — no refresh basta marcar as novas,
         // senão era um querySelectorAll + write por refresh à toa.
-        if (full) document.querySelectorAll('[data-testid="primaryColumn"] [data-tw-disc="hide"]').forEach((c) => { c.style.display = settings.hideDiscover ? "none" : ""; });
+        if (full) document.querySelectorAll(PRIMARY_SEL + ' [data-tw-disc="hide"]').forEach((c) => { c.style.display = settings.hideDiscover ? "none" : ""; });
     }
 
     // ===================================================================== //
@@ -1783,26 +1502,27 @@
     //  Sidebar / Mais / Oculto + reordenável. (Substitui os hides fixos, o     //
     //  pruneMore e o moveSettings.)                                            //
     //  --- SELETORES do X num lugar só (ajuste aqui se o X mudar o DOM) ---     //
-    const NAV_SEL = 'header[role="banner"] nav[role="navigation"]';
+    const NAV_SEL = ':is(header[role="banner"] nav[role="navigation"], nav[aria-label="Principal"])';
     // botões também: "Chamadas" não é link, então ficava fora da lista
     const NAV_ITEM_SEL = 'a[role="link"], a[href], [role="link"], button';
     // o "Mais" nativo muda de testid/rótulo entre versões do X: isNativeMore() o acha e marca com
     // data-tw-native-more, e as regras de CSS miram só a marca. Nunca pega o nosso (#tw-our-more).
     // especificidade alta de propósito: o modo compacto força display:flex !important em "nav button"
-    const MORE_NATIVE_SEL = 'html header[role="banner"] [data-tw-native-more][data-tw-native-more]';
+    const MORE_NATIVE_SEL = 'html ' + NAV_SEL + ' [data-tw-native-more][data-tw-native-more]';
     const isNativeMore = (n) => {
         if (n.closest("[data-tw-inj]")) return false;
         if (/More_Menu/.test(n.getAttribute("data-testid") || "")) return true;
         return /^(mais|more)\b/i.test((n.getAttribute("aria-label") || "").trim()) || n.getAttribute("aria-haspopup") === "menu";
     };
     function markNativeMore() {
-        const banner = document.querySelector('header[role="banner"]');
-        if (!banner) return;
-        for (const n of banner.querySelectorAll('[data-testid*="More_Menu"], [aria-haspopup="menu"], nav a, nav button, nav [role="link"], nav [role="button"]')) {
+        const nav = document.querySelector(NAV_SEL);
+        if (!nav) return;
+        for (const n of nav.querySelectorAll('[data-testid*="More_Menu"], [aria-haspopup="menu"], a, button, [role="link"], [role="button"]')) {
             if (isNativeMore(n) && !n.hasAttribute("data-tw-native-more")) n.setAttribute("data-tw-native-more", "");
         }
     }
     const MORE_KEY = "_more";
+    const PROFILE_KEY = "t:AppTabBar_Profile_Link";
     const HIST_KEY = "p:/i/history";
     // "Itens salvos" virou "História" (HIST_KEY): o antigo sai do registro e da sidebar
     const DROP_KEYS = ["p:/i/bookmarks"];
@@ -1817,11 +1537,53 @@
     // registro + config moram em settings (persistem no localStorage junto)
     const navReg = () => settings.navRegistry || (settings.navRegistry = {});
     const navCfg = () => settings.navConfig || (settings.navConfig = []);
+    const canonicalNavPath = (pathname) => {
+        const path = String(pathname || "").replace(/\/+$/, "") || "/";
+        // X has used both URLs for the same Home destination. Legacy configs can contain either.
+        return path === "/" || path === "/home" ? "/home" : path;
+    };
+    function isProfileNav({ href, label, testid, icon }) {
+        return testid === "AppTabBar_Profile_Link" || (
+            /^\/[\w]{1,15}\/?$/.test(href || "") &&
+            (/^(perfil|profile)$/i.test(label || "") || /\bdata-icon="icon-person"/.test(icon || ""))
+        );
+    }
+    const accountMenuPath = (pathname) => {
+        const match = pathname.match(/^\/[\w]{1,15}\/(lists|communities)\/?$/);
+        return match ? "/i/" + match[1] : "";
+    };
+    const navIdentity = (info) => {
+        if (!info) return "";
+        if (isProfileNav(info)) return PROFILE_KEY;
+        if (info?.href) {
+            try {
+                const url = new URL(info.href, location.origin);
+                if (url.origin === "https://ads.x.com" && url.pathname === "/") return "p:/i/ads";
+                const accountPath = url.origin === location.origin && accountMenuPath(url.pathname);
+                return "p:" + (accountPath || (url.origin === location.origin ? canonicalNavPath(url.pathname) : url.origin + url.pathname));
+            } catch (e) {}
+        }
+        if (info.testid === "tw-account-lists") return "p:/i/lists";
+        if (info.testid === "tw-account-communities") return "p:/i/communities";
+        if (info?.testid) return "t:" + info.testid;
+        return info.label ? "l:" + info.label.toLowerCase() : "";
+    };
     const navKeyOf = (info) => {
-        if (info.href) { try { const p = new URL(info.href, location.origin).pathname.replace(/\/+$/, ""); if (p) return "p:" + p; } catch (e) {} }
+        if (info.href) return navIdentity(info);
         if (info.testid) return "t:" + info.testid;
         return "l:" + (info.label || "").toLowerCase();
     };
+    function dedupeNavConfig(cfg, reg) {
+        const seen = new Set();
+        let changed = false;
+        for (let i = 0; i < cfg.length; i++) {
+            const entry = cfg[i];
+            const identity = navIdentity(reg[entry.key]) || entry.key;
+            if (seen.has(identity)) { cfg.splice(i--, 1); changed = true; }
+            else seen.add(identity);
+        }
+        return changed;
+    }
     // extrai {key,label,href,testid,icon,el} de um link/menuitem da nav ou do menu
     function readEl(node) {
         const a = (node.closest && node.closest('a,button,[role="link"],[role="menuitem"]')) || node;
@@ -1841,11 +1603,15 @@
         let touched = false;
         const add = (info, place) => {
             if (!info.key || info.key === "l:" || !info.label || isDropKey(info.key) || POST_ACTION_RE.test(info.href)) return;
-            const prev = reg[info.key] || {};
+            const identity = navIdentity(info);
+            const existing = cfg.find((entry) => navIdentity(reg[entry.key]) === identity);
+            const key = existing?.key || info.key;
+            const prev = reg[key] || {};
             const icon = info.icon || prev.icon || "";
-            if (!prev.label || (!prev.icon && icon)) touched = true;                 // item novo, ou ganhou ícone
-            reg[info.key] = { label: info.label || prev.label, href: info.href || prev.href || "", testid: info.testid || prev.testid || "", icon };
-            if (!cfg.some((c) => c.key === info.key)) { cfg.push({ key: info.key, place }); if (APPLIED) APPLIED.push({ key: info.key, place }); touched = true; }
+            if (!prev.label || prev.label !== info.label || (info.icon && prev.icon !== info.icon) ||
+                prev.href !== info.href || prev.testid !== info.testid) touched = true;
+            reg[key] = { label: info.label || prev.label, href: info.href || prev.href || "", testid: info.testid || prev.testid || "", icon };
+            if (!cfg.some((c) => c.key === key)) { cfg.push({ key, place }); if (APPLIED) APPLIED.push({ key, place }); touched = true; }
         };
 
         for (const k of [...new Set([...DROP_KEYS, ...Object.keys(reg).filter((x) => isDropKey(x) || POST_ACTION_RE.test(reg[x].href || ""))])]) {
@@ -1894,6 +1660,7 @@
             cfg.push({ key: MORE_KEY, place: "bar" }); if (APPLIED) APPLIED.push({ key: MORE_KEY, place: "bar" }); touched = true;
         }
         if (nativeMoreOpen()) for (const m of document.querySelectorAll('[role="menu"] a[href]:not([data-tw-menu-inj])')) add(readEl(m), "more");
+        if (dedupeNavConfig(cfg, reg)) touched = true;
         if (touched) save();
         return touched;
     }
@@ -1903,13 +1670,17 @@
         if (a.closest("[data-tw-inj]")) return true;
         if (a.parentElement && a.parentElement.closest('a,button,[role="link"]')) return true;
         if (isNativeMore(a) || a.getAttribute("data-testid") === "SideNav_NewTweet_Button") return true;
-        return /\/compose\//.test(a.getAttribute("href") || "");
+        // Articles is a real navigation destination under /compose/articles; only exclude
+        // the post composer shortcuts that are actions rather than sidebar destinations.
+        return /\/compose\/(?:post|tweet)(?:[/?#]|$)/.test(a.getAttribute("href") || "");
     }
     // acha o elemento nativo (na nav) correspondente a uma key
     function findLive(nav, key) {
+        const wanted = navIdentity(navReg()[key]);
         for (const a of nav.querySelectorAll(NAV_ITEM_SEL)) {
             if (skipNavEl(a)) continue;
-            if (readEl(a).key === key) return a;
+            const info = readEl(a);
+            if (info.key === key || navIdentity(info) === wanted) return a;
         }
         return null;
     }
@@ -1925,24 +1696,33 @@
         if (item.label) node.setAttribute("aria-label", item.label);
         // troca SÓ o conteúdo do <svg> do template (mantém classe/tamanho/cor do X), não o svg inteiro
         const svg = node.querySelector("svg");
-        if (svg && item.icon) { const t = document.createElement("div"); t.innerHTML = item.icon; const src = t.querySelector("svg"); if (src) svg.innerHTML = src.innerHTML; }
+        if (svg && item.icon) {
+            const t = document.createElement("div"); t.innerHTML = item.icon; const src = t.querySelector("svg");
+            if (src) {
+                for (const attr of ["viewBox", "data-icon", "fill", "stroke", "stroke-width"]) {
+                    if (src.hasAttribute(attr)) svg.setAttribute(attr, src.getAttribute(attr));
+                    else svg.removeAttribute(attr);
+                }
+                svg.innerHTML = src.innerHTML;
+            }
+        }
         for (const sp of node.querySelectorAll("span")) { if (sp.textContent.trim() && !sp.querySelector("*")) { sp.textContent = item.label; break; } }
         return node;
     }
 
     // ---- "Mais" é o do X: os itens mandados pra "Mais" entram no menu DELE quando ele abre ---- //
     let sbRender = null;
-    const nativeMoreOpen = () => !!document.querySelector('header[role="banner"] [data-tw-native-more][aria-expanded="true"]');
+    const nativeMoreOpen = () => !!document.querySelector(NAV_SEL + ' [data-tw-native-more][aria-expanded="true"]');
     function fillMoreMenu() {
         if (!nativeMoreOpen()) return;
         const menu = document.querySelector('[role="menu"]'), nav = document.querySelector(NAV_SEL);
-        if (!menu || !nav || menu.querySelector("[data-tw-menu-inj]")) return;
+        if (!menu || !nav) return;
         const tpl = menu.querySelector('a[role="menuitem"]') || menu.querySelector("a[href]");
         if (!tpl) return;
         const reg = navReg();
         // só itens da barra (os nativos do menu já estão lá); clona um item do próprio menu → estilo do X
         for (const c of appliedCfg()) {
-            if (c.place !== "more" || !reg[c.key] || !findLive(nav, c.key)) continue;
+            if (c.place !== "more" || !reg[c.key] || !findLive(nav, c.key) || menu.querySelector('[data-tw-menu-inj="' + CSS.escape(c.key) + '"]')) continue;
             const item = reg[c.key], node = tpl.cloneNode(true);
             node.setAttribute("data-tw-menu-inj", c.key);
             node.removeAttribute("data-testid");
@@ -1966,14 +1746,297 @@
         }
     }
 
+    // The native settings dialog has its own left navigation. Add the shortcut there,
+    // alongside the X's settings sections, instead of putting it in the global More menu.
+    let settingsShortcutBound = false;
+    let accountShortcutTrigger = null, accountMenuRequested = false;
+    let inlineSettingsState = null;
+    function settingsShortcutList(dialog) {
+        if (!dialog) return null;
+        return dialog.querySelector("nav") ||
+            dialog.querySelector('section:has(a[href="/settings/account"]):has(a[href="/settings/display"])');
+    }
+
+    function nativeSettingsSurface() {
+        const dialog = document.querySelector(NATIVE_SETTINGS_DIALOG);
+        const list = settingsShortcutList(dialog);
+        if (!dialog || !list) return null;
+        if (list.matches("section")) return { dialog, list, pane: list.parentElement, section: list, mobile: true };
+        // The desktop settings navigation sits inside a responsive wrapper.
+        for (let row = list.parentElement; row && row !== dialog; row = row.parentElement) {
+            const pane = [...row.children].find((child) => child !== list && child.querySelector(":scope > section"));
+            const section = pane?.querySelector(":scope > section");
+            if (section) return { dialog, list, pane, section, mobile: false };
+        }
+        return null;
+    }
+
+    const settingsSelectionObserver = new MutationObserver(syncSettingsSelection);
+    function syncSettingsSelection() {
+        const state = inlineSettingsState;
+        if (!state) return;
+        for (const current of state.list.querySelectorAll('a[href^="/settings/"][aria-current="page"]')) {
+            state.displaced = current;
+            current.removeAttribute("aria-current");
+        }
+        const entry = state.list.querySelector('[data-tw-settings-entry] a, a[data-tw-settings-entry]');
+        if (entry && entry.getAttribute("aria-current") !== "page") entry.setAttribute("aria-current", "page");
+        state.entry = entry;
+    }
+
+    function closeSettingsPanelContext(panel = document.getElementById("tw-panel")) {
+        const state = inlineSettingsState;
+        settingsSelectionObserver.disconnect();
+        if (state) {
+            state.section.removeAttribute("data-tw-settings-suspended");
+            state.entry?.removeAttribute("aria-current");
+            const current = state.displaced;
+            if (current?.isConnected && !current.hasAttribute("aria-current")) current.setAttribute("aria-current", "page");
+        }
+        if (panel) {
+            panel.classList.remove("open", "tw-settings-context", "tw-settings-mobile");
+            panel.removeAttribute("role");
+            panel.removeAttribute("aria-label");
+            if (panel.parentElement !== document.body) document.body.append(panel);
+        }
+        inlineSettingsState = null;
+    }
+    function dismissSettingsDialog(panel) {
+        const close = inlineSettingsState?.dialog.querySelector(
+            'button:not(.tw-x):is([data-slot="xds-modal-close"], [aria-label="Fechar"], [aria-label="Close"], :has(svg[data-icon="icon-close-md"]))',
+        );
+        if (close) close.click();
+        else closeSettingsPanelContext(panel);
+    }
+    function mountSettingsPanelInNativeSurface(panel, surface = nativeSettingsSurface()) {
+        if (!surface) return false;
+        if (inlineSettingsState && inlineSettingsState.section !== surface.section) closeSettingsPanelContext(panel);
+        if (!inlineSettingsState) {
+            inlineSettingsState = { ...surface, panel, path: location.pathname };
+            surface.section.setAttribute("data-tw-settings-suspended", "");
+            settingsSelectionObserver.observe(surface.list, { subtree: true, childList: true, attributeFilter: ["aria-current"] });
+        }
+        if (panel.parentElement !== surface.pane) surface.pane.append(panel);
+        panel.setAttribute("role", "region");
+        panel.setAttribute("aria-label", "Personalização");
+        panel.classList.add("tw-settings-context", "open");
+        panel.classList.toggle("tw-settings-mobile", surface.mobile);
+        syncSettingsSelection();
+        if (!surface.dialog.hasAttribute("data-tw-panel-dismiss-bound")) {
+            surface.dialog.setAttribute("data-tw-panel-dismiss-bound", "");
+            surface.dialog.addEventListener("click", (event) => {
+                const activePanel = inlineSettingsState?.panel;
+                const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+                if (!activePanel || !target || activePanel.contains(target)) return;
+                if (target.closest('a[href^="/settings/"]')) closeSettingsPanelContext(activePanel);
+            }, true);
+        }
+        return true;
+    }
+    function openSettingsPanelFromEntry(panel) {
+        const surface = nativeSettingsSurface();
+        if (!surface) return false;
+        panel ||= buildPanel();
+        if (!mountSettingsPanelInNativeSurface(panel, surface)) return false;
+        if (panel.querySelector(".tw-sbm")?.getClientRects().length) {
+            captureSidebar();
+            sbRender?.();
+        }
+        panel.querySelector(".tw-settings-title")?.focus();
+        return true;
+    }
+    function syncSettingsShortcut() {
+        const nav = settingsShortcutList(document.querySelector(NATIVE_SETTINGS_DIALOG));
+        if (!nav) return;
+        // The href stays stable across locales. Reconcile again if X mounts or replaces the row.
+        const template = nav.querySelector('a[href="/settings/languages"]') ||
+            nav.querySelector('a[href="/settings/display"]') ||
+            nav.querySelector('a[href="/settings/accessibility"]') ||
+            nav.querySelector('a[href^="/settings/"]');
+        if (!template) return;
+        const templateItem = template.closest("[role=listitem], li") || template;
+        const existing = nav.querySelector("[data-tw-settings-entry]");
+        if (existing) {
+            if (templateItem.nextSibling !== existing) {
+                const focused = document.activeElement;
+                const restoreFocus = focused && existing.contains(focused);
+                templateItem.parentElement.insertBefore(existing, templateItem.nextSibling);
+                if (restoreFocus) focused.focus({ preventScroll: true });
+            }
+            return;
+        }
+        const item = templateItem.cloneNode(true);
+        const entry = item.matches("a") ? item : item.querySelector('a[href]');
+        if (!entry) return;
+        item.setAttribute("data-tw-settings-entry", "");
+        entry.setAttribute("href", "#tw-panel");
+        entry.setAttribute("aria-label", "Personalização");
+        entry.removeAttribute("aria-current");
+        entry.querySelectorAll("[data-testid]").forEach((n) => n.removeAttribute("data-testid"));
+        const icon = entry.querySelector("svg");
+        if (icon) icon.innerHTML = GEAR;
+        const label = [...entry.querySelectorAll("span")].find((sp) => sp.textContent.trim() && !sp.querySelector("*"));
+        if (label) label.textContent = "Personalização";
+        else entry.append(document.createTextNode("Personalização"));
+        if (templateItem.parentElement) templateItem.parentElement.insertBefore(item, templateItem.nextSibling);
+        else nav.append(item);
+        if (!settingsShortcutBound) {
+            settingsShortcutBound = true;
+            document.addEventListener("click", (e) => {
+                const target = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+                const entry = target?.closest?.("[data-tw-settings-entry]");
+                // Some remote/headless input adapters report page coordinates outside the viewport
+                // with <html> as target; those coordinates cannot identify the clicked settings row.
+                if (!entry && (e.target === document.documentElement) &&
+                    (e.clientX < 0 || e.clientY < 0 || e.clientX >= innerWidth || e.clientY >= innerHeight)) return;
+                if (!entry) return;
+                e.preventDefault(); e.stopImmediatePropagation();
+                openSettingsPanelFromEntry();
+            }, true);
+        }
+    }
+
+    // The compact account control is the reliable entry point when X collapses its settings
+    // navigation. Add the shortcut only to the menu owned by that control (via aria-controls,
+    // or while it is explicitly expanded), never to an unrelated tweet or More menu.
+    let compactAccountProxy = null, compactAccountProxyBound = false;
+    const compactAccountProxyOriginal = new WeakMap();
+    function findAccountMenuTrigger() {
+        const legacy = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+        if (legacy?.getClientRects?.().length) return legacy;
+        const candidates = [...document.querySelectorAll('[aria-haspopup="menu"]')]
+            .filter((candidate) => /account|conta/i.test(candidate.getAttribute("aria-label") || ""));
+        return candidates.find((candidate) => candidate.getClientRects?.().length) || legacy || candidates[0] || null;
+    }
+    const setProxyAttribute = (element, name, value) => {
+        let original = compactAccountProxyOriginal.get(element);
+        if (!original) { original = new Map(); compactAccountProxyOriginal.set(element, original); }
+        if (!original.has(name)) original.set(name, element.hasAttribute(name) ? element.getAttribute(name) : null);
+        element.setAttribute(name, value);
+    };
+    const restoreProxyAttributes = (element) => {
+        const original = compactAccountProxyOriginal.get(element);
+        if (!original) return;
+        for (const [name, value] of original) {
+            if (value == null) element.removeAttribute(name); else element.setAttribute(name, value);
+        }
+        compactAccountProxyOriginal.delete(element);
+    };
+    function syncCompactAccountMenuTrigger() {
+        const trigger = findAccountMenuTrigger();
+        if (!trigger) return;
+        const avatar = trigger.parentElement?.querySelector("img")?.closest('a, button, [role="button"]');
+        if (settings.hideLeftSidebar) {
+            trigger.setAttribute("data-tw-account-menu-source", avatar && avatar !== trigger ? "proxy" : "avatar");
+            if (avatar && avatar !== trigger) {
+                avatar.setAttribute("data-tw-account-menu-proxy", "");
+                setProxyAttribute(avatar, "role", "button");
+                setProxyAttribute(avatar, "tabindex", "0");
+                setProxyAttribute(avatar, "aria-label", "Abrir menu da conta");
+                setProxyAttribute(avatar, "aria-haspopup", "menu");
+                setProxyAttribute(avatar, "aria-expanded", trigger.getAttribute("aria-expanded") || "false");
+                compactAccountProxy = avatar;
+            }
+            if (!compactAccountProxyBound) {
+                compactAccountProxyBound = true;
+                document.addEventListener("click", (event) => {
+                    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+                    const proxy = target?.closest?.("[data-tw-account-menu-proxy]");
+                    if (!proxy || !settings.hideLeftSidebar) return;
+                    event.preventDefault(); event.stopImmediatePropagation();
+                    findAccountMenuTrigger()?.click();
+                }, true);
+                document.addEventListener("keydown", (event) => {
+                    if ((event.key !== "Enter" && event.key !== " ") || !event.target?.closest?.("[data-tw-account-menu-proxy]")) return;
+                    event.preventDefault();
+                    event.target.closest("[data-tw-account-menu-proxy]").click();
+                }, true);
+            }
+        } else {
+            trigger.removeAttribute("data-tw-account-menu-source");
+            if (compactAccountProxy?.isConnected) {
+                compactAccountProxy.removeAttribute("data-tw-account-menu-proxy");
+                restoreProxyAttributes(compactAccountProxy);
+            }
+            compactAccountProxy = null;
+        }
+    }
+    function syncAccountSettingsShortcut() {
+        const trigger = findAccountMenuTrigger();
+        if (!trigger) return;
+        syncCompactAccountMenuTrigger();
+        if (trigger !== accountShortcutTrigger) {
+            accountShortcutTrigger = trigger;
+            trigger.addEventListener("click", () => {
+                accountMenuRequested = trigger.getAttribute("aria-expanded") !== "true";
+                setTimeout(syncAccountSettingsShortcut, 0);
+                if (accountMenuRequested) setTimeout(() => {
+                    if (trigger.getAttribute("aria-expanded") !== "true") accountMenuRequested = false;
+                }, 1200);
+            }, true);
+        }
+        const expanded = trigger.getAttribute("aria-expanded") === "true";
+        const controlledId = trigger.getAttribute("aria-controls");
+        let menu = controlledId ? document.getElementById(controlledId) : null;
+        if (!menu && (expanded || accountMenuRequested)) {
+            const visibleMenus = [...document.querySelectorAll('[role="menu"]')]
+                .filter((candidate) => candidate.getClientRects().length > 0);
+            menu = visibleMenus[visibleMenus.length - 1] || null;
+        }
+        if (!expanded && !accountMenuRequested) return;
+        if (!menu) return;
+        if (menu.querySelector("[data-tw-account-settings-entry]")) { accountMenuRequested = false; return; }
+
+        const items = [...menu.querySelectorAll('a[role="menuitem"]')];
+        const template = items.at(-1);
+        if (!template || items.some((item) => item.getAttribute("href") === "/settings")) return;
+
+        // /settings is the same route as the X's native "Settings and privacy" item in More.
+        const entry = template.cloneNode(false);
+        entry.setAttribute("data-tw-account-settings-entry", "");
+        entry.setAttribute("href", "/settings");
+        entry.setAttribute("tabindex", "0");
+        for (const attr of ["id", "data-testid", "data-highlighted", "aria-current", "aria-label"]) entry.removeAttribute(attr);
+        const label = template.firstElementChild?.cloneNode(false) || el("span");
+        label.textContent = "Configurações e privacidade";
+        entry.append(label);
+        template.after(entry);
+
+        // The native menu's arrow-key registry does not include DOM added by the userscript.
+        menu.addEventListener("keydown", (event) => {
+            const current = event.target.closest('[role="menuitem"]');
+            const destination = current === template && event.key === "ArrowDown" ? entry
+                : current === entry && event.key === "ArrowUp" ? template
+                : current === entry && event.key === "ArrowDown" ? items[0]
+                : current === items[0] && event.key === "ArrowUp" ? entry : null;
+            if (destination) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                destination.focus();
+            } else if (current === entry && event.key === " ") {
+                event.preventDefault();
+                entry.click();
+            }
+        }, true);
+        accountMenuRequested = false;
+    }
+
     // snapshot do config APLICADO — o que está na sidebar AGORA. O painel o troca a cada edição;
     // capturas de itens NOVOS entram nele na hora.
     const appliedCfg = () => APPLIED || navCfg();
     // seletor CSS estável de um item NATIVO (testid > href) — base da ordem/visibilidade declarativa
     function navSelFor(item) {
-        if (item.testid) return NAV_SEL + ' [data-testid="' + item.testid + '"]';
-        if (item.href) { try { const p = new URL(item.href, location.origin).pathname.replace(/\/+$/, ""); if (p) return NAV_SEL + ' a[href$="' + p + '"]'; } catch (e) {} }
-        if (item.label) return NAV_SEL + ' [aria-label="' + item.label.replace(/["\\]/g, "\\$&") + '"]';
+        if (item.href) {
+            try {
+                const url = new URL(item.href, location.origin);
+                const destination = url.origin === location.origin
+                    ? '[href$="' + canonicalNavPath(url.pathname) + '"]'
+                    : '[href="' + url.href + '"]';
+                return NAV_SEL + " a" + destination + ":not([data-tw-inj])";
+            } catch (e) {}
+        }
+        if (item.testid) return NAV_SEL + ' [data-testid="' + item.testid + '"]:not([data-tw-inj])';
+        if (item.label) return NAV_SEL + ' [aria-label="' + item.label.replace(/["\\]/g, "\\$&") + '"]:not([data-tw-inj])';
         return null;
     }
 
@@ -1988,7 +2051,6 @@
         const cfg = APPLIED, reg = navReg();
         const template = nav.querySelector('a[role="link"]') || nav.querySelector("a[href]");
         if (!template) return;
-        markNativeMore();
         nav.querySelectorAll("[data-tw-inj]").forEach((n) => {            // limpa injetados que saíram de "bar"
             const c = cfg.find((x) => x.key === n.getAttribute("data-tw-inj"));
             if (!c || c.place !== "bar") n.remove();
@@ -2015,11 +2077,15 @@
             if (c.place !== "bar") { if (sel) css += sel + "{display:none !important;}"; continue; }
             if (sel && reordered) css += sel + "{order:" + order + " !important;}";
             const cur = order++;
-            if (!sel || !nav.querySelector(sel)) {       // sem elemento nativo → injeta um clone (menu-only promovido)
-                let inj = null;
-                for (const n of nav.querySelectorAll("[data-tw-inj]")) if (n.getAttribute("data-tw-inj") === c.key) { inj = n; break; }
+            let inj = nav.querySelector('[data-tw-inj="' + CSS.escape(c.key) + '"]');
+            const native = sel && nav.querySelector(sel);
+            if (native) {
+                if (inj?.contains(document.activeElement)) native.focus({ preventScroll: true });
+                inj?.remove();
+            } else {                                     // sem elemento nativo → injeta um clone (menu-only promovido)
+                if (!item.href && PORTABLE_NAV.has(c.key)) continue;
                 if (!inj) { inj = cloneNav(template, item, c.key); place(inj); }
-                inj.style.display = ""; inj.style.order = reordered ? String(cur) : "";
+                inj.style.order = reordered ? String(cur) : "";
             }
         }
         // fora da config (ex.: "Postar") vai pro fim em vez de empatar com o 1º item em order 0
@@ -2046,6 +2112,7 @@
     function buildSidebarWidget() {
         const reg = navReg(), cfg = navCfg();
         const wrap = el("div", { class: "tw-sbm", "data-label": "itens da sidebar menu mais ocultar mover esconder reordenar arrastar" });
+        const status = el("div", { class: "tw-sbm-tip", role: "status", tabindex: "-1" });
         // aplica na hora: o snapshot vira a config editada e a sidebar é refeita
         const stage = () => { save(); APPLIED = JSON.parse(JSON.stringify(cfg)); applySidebar(); render(); };
         // tira `key` do lugar e põe antes/depois de `target` (ou no fim da lista `place`)
@@ -2065,16 +2132,43 @@
         let dragKey = null;
         const clearMarks = () => wrap.querySelectorAll(".drop-before,.drop-after,.over").forEach((n) => n.classList.remove("drop-before", "drop-after", "over"));
 
+        function renderSlot(slot, choices) {
+            const label = "Espaço para item personalizado " + slot.key.slice("slot:".length);
+            const picker = el("select", { "aria-label": label },
+                el("option", { value: "" }, "Selecione um item deste navegador"),
+                ...choices.map(({ key }) => el("option", { value: key }, reg[key].label)));
+            const bind = el("button", {
+                class: "tw-backup-action", type: "button", disabled: "",
+                onclick: () => {
+                    if (!assignNavSlot(cfg, reg, slot.key, picker.value)) return;
+                    settings.navReordered = true;
+                    stage();
+                    status.textContent = "Item vinculado à posição salva.";
+                    status.focus();
+                },
+            }, "Vincular");
+            picker.addEventListener("change", () => { bind.disabled = !picker.value; });
+            return el("div", { class: "tw-sbm-row tw-sbm-slot" },
+                el("span", {}, label),
+                ...(choices.length ? [picker, bind] :
+                    [el("small", {}, "Nenhum item personalizado disponível neste navegador.")]));
+        }
+
         function render() {
-            wrap.replaceChildren();
+            wrap.replaceChildren(status);
+            const choices = cfg.filter((entry) => canAssignNavSlot(entry, reg));
             for (const p of PLACES) {
-                const rows = cfg.filter((c) => c.place === p.v && reg[c.key] && !isDropKey(c.key));
+                const rows = cfg.filter((c) => c.place === p.v && (isNavSlot(c.key) || reg[c.key] && !isDropKey(c.key)));
                 const list = el("div", { class: "tw-sbm-list", "data-place": p.v });
                 list.addEventListener("dragover", (e) => { if (!dragKey) return; e.preventDefault(); list.classList.add("over"); });
                 list.addEventListener("dragleave", (e) => { if (!list.contains(e.relatedTarget)) list.classList.remove("over"); });
                 list.addEventListener("drop", (e) => { e.preventDefault(); const k = dragKey; dragKey = null; clearMarks(); if (k) move(k, p.v, null, true); });
                 if (!rows.length) list.append(el("div", { class: "tw-sbm-empty" }, "Nada aqui — arraste um item"));
                 for (const c of rows) {
+                    if (isNavSlot(c.key)) {
+                        list.append(renderSlot(c, choices));
+                        continue;
+                    }
                     const item = reg[c.key], isMore = c.key === MORE_KEY;
                     const row = el("div", { class: "tw-sbm-row", draggable: "true" },
                         el("span", { class: "tw-sbm-grip", title: "Arrastar", html: SBM_SVG.grip }),
@@ -2116,34 +2210,137 @@
 
     // ---- esportes: card de placares na sidebar e abas de liga na home ---- //
     const SPORT_TABS = ["NBA", "WNBA", "NFL", "MLB", "NHL", "MLS", "NCAAF", "NCAAB"];
+    function markRightCards() {
+        const side = document.querySelector(RIGHT_SEL);
+        if (!side) return;
+        for (const section of side.querySelectorAll("section")) {
+            const heading = section.querySelector('h1, h2, h3, [role="heading"]');
+            const text = (heading && heading.textContent || "").trim().toLowerCase();
+            const key = /assine o premium|subscribe to premium/.test(text) ? "premium"
+                : /assuntos do momento|what.s happening|trending/.test(text) ? "trending"
+                : /quem seguir|who to follow/.test(text) ? "follow" : "";
+            if (key && section.getAttribute("data-tw-right-card") !== key) section.setAttribute("data-tw-right-card", key);
+            if (!key && section.hasAttribute("data-tw-right-card")) section.removeAttribute("data-tw-right-card");
+        }
+    }
     function markSports() {
-        const side = document.querySelector('[data-testid="sidebarColumn"]');
-        if (side) for (const hit of side.querySelectorAll('a[href^="/i/"][href*="/game"], img[src*="/sports-product/"]')) {
+        const side = settings.hideSports && document.querySelector(RIGHT_SEL);
+        if (!side) return;
+        const cards = new Set();
+        for (const hit of side.querySelectorAll('a[href^="/i/"][href*="/game"], img[src*="/sports-product/"]')) {
             // sobe até o maior bloco que ainda é SÓ esse card (para antes de um irmão: busca, outro card)
             let n = hit;
             while (n.parentElement && n.parentElement !== side &&
                 !n.parentElement.querySelector('form, input, aside, section, [aria-label="Assuntos do Momento"]')) n = n.parentElement;
-            if (n.getAttribute("data-tw-sport") !== "card") n.setAttribute("data-tw-sport", "card");
+            cards.add(n);
         }
-        for (const tab of document.querySelectorAll('[data-testid="primaryColumn"] [role="tablist"] [role="tab"]')) {
-            if (!SPORT_TABS.includes(tab.textContent.trim()) || tab.getAttribute("aria-selected") === "true") continue;
-            const box = tab.closest('[role="presentation"]') || tab;
-            if (box.getAttribute("data-tw-sport") !== "tab") box.setAttribute("data-tw-sport", "tab");
+        for (const node of side.querySelectorAll('[data-tw-sport="card"]')) {
+            if (!cards.has(node)) node.removeAttribute("data-tw-sport");
+        }
+        for (const node of cards) {
+            if (node.getAttribute("data-tw-sport") !== "card") node.setAttribute("data-tw-sport", "card");
         }
     }
 
-    // ---- force the Following timeline when "For You" is hidden ------------ //
-    // Switch the home timeline to "Seguindo" when chosen as default (or when the
-    // "Para você" tab is hidden, which would otherwise strand you on For You).
-    function applyHomeTab() {
-        if (!isHome()) return;     // only the home [Para você | Seguindo] tablist
-        if (settings.homeDefault !== "following" && !settings.hideForYou) return;
-        const tabs = document.querySelectorAll('[data-testid="primaryColumn"] [role="tablist"] [role="tab"]');
-        if (tabs.length >= 2 && tabs[0].getAttribute("aria-selected") === "true") tabs[1].click();
+    const SPORT_CHANNEL_ICON = new RegExp("/(?:" + SPORT_TABS.join("|") + ")-channel-icon(?:[.?#]|$)", "i");
+    const FOR_YOU_TAB = /^(para você|for you)$/i;
+    const FOLLOWING_TAB = /^(seguindo|following)$/i;
+    const homeTabsObserver = new MutationObserver(syncHomeTabs);
+    let observedSportsTablist = null;
+    let sportsTabStop = null;
+    let homeDefaultPending = isHome(), requestedFollowingTab = null;
+    let homeDefaultsReady = document.readyState !== "loading";
+    if (!homeDefaultsReady) {
+        window.addEventListener("DOMContentLoaded", () => {
+            homeDefaultsReady = true;
+            syncHomeTabs();
+        }, { once: true });
     }
-    // Apply the default only on entry to home (with retries for the lazy tablist), so a
-    // manual tab switch isn't fought on every re-render.
-    function scheduleHomeTab() { if (!isHome()) return; applyHomeTab(); setTimeout(applyHomeTab, 250); setTimeout(applyHomeTab, 700); }
+
+    function homeTabLabel(tab) {
+        // Ignore the hidden sizing copies inside the tab, including in an inert backdrop.
+        return tab.getAttribute("aria-label") ||
+            [...tab.querySelectorAll('span:not(:has(*))')]
+                .filter((span) => !tab.contains(span.closest('[aria-hidden="true"]')))
+                .map((span) => span.textContent.trim()).filter(Boolean).join(" ") || tab.textContent.trim();
+    }
+
+    function setSportsTabStop(tab) {
+        if (sportsTabStop?.tab !== tab) {
+            if (sportsTabStop) {
+                const old = sportsTabStop.tab;
+                if (old.getAttribute("tabindex") === "0" && old.getAttribute("aria-selected") !== "true") {
+                    const value = sportsTabStop.previous;
+                    if (value === null) old.removeAttribute("tabindex");
+                    else old.setAttribute("tabindex", value);
+                }
+            }
+            sportsTabStop = tab ? { tab, previous: tab.getAttribute("tabindex") } : null;
+        }
+        if (tab && tab.tabIndex !== 0) tab.tabIndex = 0;
+    }
+
+    function syncHomeTabs() {
+        let homeList = null, tabs = [], forYou, following;
+        // Home can remain mounted during navigation and underneath Settings.
+        for (const list of document.querySelectorAll(PRIMARY_SEL + ' [role="tablist"]')) {
+            const candidates = [...list.querySelectorAll('[role="tab"]')].map((tab) => ({ tab, label: homeTabLabel(tab) }));
+            const first = candidates.find(({ label }) => FOR_YOU_TAB.test(label));
+            const second = candidates.find(({ label }) => FOLLOWING_TAB.test(label));
+            if (first && second) {
+                homeList = list;
+                tabs = candidates;
+                forYou = first.tab;
+                following = second.tab;
+                break;
+            }
+        }
+        if (observedSportsTablist !== homeList) {
+            homeTabsObserver.disconnect();
+            observedSportsTablist = homeList;
+            if (homeList) homeTabsObserver.observe(homeList, {
+                childList: true, subtree: true, characterData: true,
+                attributeFilter: ["aria-selected", "tabindex", "aria-label", "src"],
+            });
+        }
+        const visible = [];
+        let hiddenTabStop = false;
+        for (const { tab, label } of tabs) {
+            const sport = settings.hideSportsTabs && (SPORT_TABS.includes(label.toUpperCase()) ||
+                [...tab.querySelectorAll("img[src]")].some((image) => SPORT_CHANNEL_ICON.test(image.getAttribute("src"))));
+            const box = tab.parentElement.matches('[role="presentation"]') ? tab.parentElement : tab;
+            if (box.hasAttribute("data-tw-for-you") !== (tab === forYou)) {
+                box.toggleAttribute("data-tw-for-you", tab === forYou);
+            }
+            const hidden = sport || (tab === forYou && settings.hideForYou);
+            if (sport) {
+                if (box.getAttribute("data-tw-sport") !== "tab") box.setAttribute("data-tw-sport", "tab");
+            } else {
+                if (box.getAttribute("data-tw-sport") === "tab") box.removeAttribute("data-tw-sport");
+            }
+            if (!hidden) visible.push(tab);
+            else if (tab.getAttribute("aria-selected") === "true" || tab.tabIndex === 0) hiddenTabStop = true;
+        }
+        const hasNativeTabStop = visible.some((tab) => tab !== sportsTabStop?.tab && tab.tabIndex >= 0);
+        const preferred = settings.hideForYou || settings.homeDefault === "following" ? following : forYou;
+        // Keep the selected feed untouched, and leave a visible tab reachable by keyboard.
+        setSportsTabStop(hiddenTabStop && !hasNativeTabStop ? preferred : null);
+        if (!homeDefaultsReady || !homeDefaultPending || !isHome() || !homeList) return;
+        const selected = homeList.querySelector('[role="tab"][aria-selected="true"]');
+        if ((!settings.hideForYou && settings.homeDefault !== "following") || (selected && selected !== forYou)) {
+            homeDefaultPending = false;
+        } else if (selected === forYou && following !== requestedFollowingTab) {
+            requestedFollowingTab = following;
+            following.click();
+        }
+    }
+
+    // Request the default once per Home entry or explicit change of the preference.
+    function applyHomeTab() {
+        homeDefaultPending = isHomePath(backgroundPath);
+        requestedFollowingTab = null;
+        syncHomeTabs();
+    }
 
 
     // ===================================================================== //
@@ -2163,15 +2360,25 @@
         } catch (e) {}
         return text;
     }
-    // The post's own permalink = the timestamp link inside the article (drop /photo|video|analytics).
+    function statusUrl(href) {
+        if (!href) return null;
+        try {
+            const url = new URL(href, location.origin);
+            if (url.protocol !== "https:" || !/^(www\.)?(x|twitter)\.com$/i.test(url.hostname)) return null;
+            const path = url.pathname.match(/^\/(?:[\w]+|i\/web)\/status\/\d+(?=\/|$)/);
+            return path ? url.origin + path[0] + url.search : null;
+        } catch {
+            return null;
+        }
+    }
     function tweetUrl(article) {
-        const t = article && article.querySelector("time");
-        const a = t && t.closest('a[href*="/status/"]');
-        const href = a && a.getAttribute("href");
-        if (href && /\/status\/\d+/.test(href)) return location.origin + href.replace(/\/(photo|video|analytics)\/\d+\/?$/, "");
-        // post aberto numa thread: o post em foco não tem link no horário, mas a URL da página é ele
-        const m = location.pathname.match(/^\/[^/]+\/status\/\d+/);
-        return m && article ? location.origin + m[0] : null;
+        const entry = article.closest('[role="article"][data-href]');
+        if (entry) return statusUrl(entry.getAttribute("data-href"));
+        const focused = article.closest("[data-navigation-stop]");
+        const path = statusUrl(location.pathname);
+        if (path && focused && !focused.hasAttribute("data-href") && article.matches("article")) return path;
+        const timestamp = article.querySelector("time")?.closest('a[href*="/status/"]');
+        return statusUrl(timestamp?.getAttribute("href"));
     }
 
     let twToastEl, twToastTimer;
@@ -2262,7 +2469,7 @@
 
     function selectAllVisibleBookmarks() {
         if (!isSavedHistory()) return;
-        const primary = document.querySelector('[data-testid="primaryColumn"]');
+        const primary = document.querySelector(PRIMARY_SEL);
         if (!primary) return;
         const cells = primary.querySelectorAll('[data-testid="cellInnerDiv"]');
         cells.forEach((card) => {
@@ -2429,7 +2636,7 @@
             if (bmToolbarEl && bmToolbarEl.isConnected) bmToolbarEl.remove();
             return;
         }
-        const primary = document.querySelector('[data-testid="primaryColumn"]');
+        const primary = document.querySelector(PRIMARY_SEL);
         if (!primary) return;
         const section = primary.querySelector("section");
         if (!section || !section.parentElement) return;
@@ -2460,7 +2667,7 @@
 
     function syncBookmarkCards() {
         if (!isBookmarks()) return;
-        const primary = document.querySelector('[data-testid="primaryColumn"]');
+        const primary = document.querySelector(PRIMARY_SEL);
         if (!primary) return;
 
         if (!isSavedHistory()) return;
@@ -2501,221 +2708,628 @@
     }
 
     // ===================================================================== //
-    //  The floating control panel                                           //
+    //  The control panel, opened from the native X settings navigation       //
     // ===================================================================== //
-    let panelClickBound = false;
     const CLOSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 0 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z"/></svg>';
-    function buildPanel() {
-        if (document.getElementById("tw-fab")) return;
+    const BACKUP_FORMAT = "x-userscript-preferences";
+    const BACKUP_VERSION = 2;
+    const BACKUP_MAX_BYTES = 128 * 1024;
+    const PORTABLE_ITEMS = ITEMS.filter(({ type }) => type !== "sidebar");
+    const PORTABLE_NAV = new Map([
+        [MORE_KEY, { label: "Mais" }],
+        [PROFILE_KEY, { label: "Perfil", testid: "AppTabBar_Profile_Link" }],
+        ["p:/i/lists", { label: "Listas", testid: "tw-account-lists" }],
+        ["p:/i/communities", { label: "Comunidades", testid: "tw-account-communities" }],
+        ["p:/i/ads", { label: "Anúncios", href: "https://ads.x.com/" }],
+        ...Object.entries({
+            "/home": "Página inicial", "/explore": "Explorar", "/notifications": "Notificações",
+            "/messages": "Mensagens", "/i/chat": "Chat", "/i/calls": "Ligações",
+            "/i/connect_people": "Seguir", "/i/grok": "Grok", "/i/history": "História",
+            "/i/spaces": "Espaços", "/i/spaces/start": "Crie seu Espaço",
+            "/i/jf/creators/studio": "Creator Studio", "/compose/articles": "Artigos",
+            "/i/premium_sign_up": "Premium", "/i/verified-orgs-signup": "Organizações verificadas",
+            "/i/monetization": "Monetização", "/i/premium-business": "Empresas", "/settings": "Configurações e privacidade",
+            "/settings/display": "Aparência", "/jobs": "Vagas", "/download": "Baixar o aplicativo",
+        }).map(([href, label]) => ["p:" + href, { href, label }]),
+    ]);
+    const LEGACY_PREFS = new Map([
+        ["rightFont", { type: "toggle" }], ["siteScale", { type: "slider", min: 100, max: 160 }],
+        ["capMedia", { type: "toggle" }], ["blurMedia", { type: "toggle" }],
+        ["mediaHeight", { type: "slider", min: 40, max: 95 }], ["moreIsNative", { type: "toggle" }],
+    ]);
+    const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    const isScreenKey = (key) => /^\d{1,5}x\d{1,5}$/.test(key);
+    const backupError = () => new Error("O arquivo contém preferências inválidas ou campos desconhecidos.");
+    const navSlotKey = (index) => "slot:" + index;
+    const isNavSlot = (key) => /^slot:[1-9]\d*$/.test(key);
 
-        const fab = el("button", { id: "tw-fab", type: "button", title: "Ajustes do X", html: `<svg viewBox="0 0 24 24" aria-hidden="true">${GEAR}</svg>` });
-        const panel = el("div", { id: "tw-panel", role: "dialog", "aria-label": "Ajustes do X" });
-        const version = typeof GM_info !== "undefined" && GM_info.script ? "v" + GM_info.script.version : "";
+    function validPreference(item, value) {
+        if (item.type === "toggle") return typeof value === "boolean";
+        if (item.type === "select") return item.options.some((option) => option.value === value);
+        return Number.isFinite(value) && value >= item.min && value <= item.max;
+    }
 
-        // ---- cabeçalho ----
-        const close = el("button", { class: "tw-x", type: "button", title: "Fechar", "aria-label": "Fechar", html: CLOSE_SVG, onclick: () => panel.classList.remove("open") });
-        panel.append(el("div", { class: "tw-head" },
-            el("span", { class: "tw-logo", html: `<svg viewBox="0 0 24 24" aria-hidden="true">${GEAR}</svg>` }),
-            el("div", { class: "tw-titles" }, el("b", {}, "Ajustes do X"), el("small", {}, ["X Control Panel", version].filter(Boolean).join(" · "))),
-            close));
+    function portableNavId(key, item) {
+        if (key === MORE_KEY || key === PROFILE_KEY) return key;
+        const href = item?.href || (key.startsWith("p:") ? key.slice(2) : "");
+        try {
+            const url = new URL(href || "/_", "https://x.com");
+            if (url.origin === "https://ads.x.com" && url.pathname === "/") return "p:/i/ads";
+            if (url.protocol !== "https:" || !/^(www\.)?(x|twitter)\.com$/.test(url.hostname)) return null;
+            if (isProfileNav({ ...item, href: url.pathname })) return PROFILE_KEY;
+            const id = "p:" + (accountMenuPath(url.pathname) || canonicalNavPath(url.pathname));
+            return PORTABLE_NAV.has(id) ? id : null;
+        } catch { return null; }
+    }
 
-        // ---- busca (filtra todas as categorias) ----
-        const search = el("input", {
-            type: "text", placeholder: "Buscar ajuste…", spellcheck: "false",
-            onkeydown: (e) => e.stopPropagation(), onkeyup: (e) => e.stopPropagation(),   // não dispara atalhos do X
+    function canAssignNavSlot(entry, registry) {
+        const { key, slotAssigned } = entry;
+        return !slotAssigned && !isNavSlot(key) && Object.hasOwn(registry, key) &&
+            !isDropKey(key) && !portableNavId(key, registry[key]);
+    }
+
+    function assignNavSlot(config, registry, slotKey, localKey) {
+        const slot = config.find(({ key }) => key === slotKey);
+        const itemIndex = config.findIndex(({ key }) => key === localKey);
+        if (!slot || !isNavSlot(slotKey) || itemIndex < 0 || !canAssignNavSlot(config[itemIndex], registry)) return false;
+        slot.key = localKey;
+        slot.slotAssigned = true;
+        config.splice(itemIndex, 1);
+        return true;
+    }
+
+    function exportPreferences(current) {
+        const preferences = Object.fromEntries(PORTABLE_ITEMS.map((item) => [
+            item.key, validPreference(item, current[item.key]) ? current[item.key] : item.def,
+        ]));
+        const screens = {};
+        for (const [key, profile] of Object.entries(current.screens || {})) {
+            if (!isScreenKey(key) || !isRecord(profile)) continue;
+            const values = PORTABLE_ITEMS.filter((item) => item.perScreen && validPreference(item, profile[item.key]));
+            if (values.length) screens[key] = Object.fromEntries(values.map(({ key }) => [key, profile[key]]));
+        }
+        const seen = new Set();
+        let slots = 0;
+        preferences.navConfig = [];
+        for (const { key, place } of current.navConfig || []) {
+            const id = portableNavId(key, current.navRegistry?.[key]);
+            if (isDropKey(key) || (id && seen.has(id)) || !validNavPlace(id, place)) continue;
+            preferences.navConfig.push({ key: id || navSlotKey(++slots), place });
+            if (id) seen.add(id);
+        }
+        preferences.navReordered = current.navReordered === true;
+        preferences.screens = screens;
+        return { format: BACKUP_FORMAT, version: BACKUP_VERSION, preferences };
+    }
+
+    function validNavPlace(id, place) {
+        return PLACES.some(({ v }) => v === place) && !(id === MORE_KEY && place === "more");
+    }
+
+    function decodePreferences(fileText) {
+        let documentData;
+        try { documentData = JSON.parse(fileText.replace(/^\uFEFF/, "")); }
+        catch { throw new Error("O arquivo não contém JSON válido."); }
+        if (!isRecord(documentData) || !Object.keys(documentData).length) throw backupError();
+        const legacy = !Object.hasOwn(documentData, "format");
+        if (!legacy && (documentData.format !== BACKUP_FORMAT || ![1, BACKUP_VERSION].includes(documentData.version) ||
+            Object.keys(documentData).length !== 3 || !isRecord(documentData.preferences))) {
+            throw new Error("O formato ou a versão do arquivo de preferências é incompatível.");
+        }
+        const source = legacy ? documentData : documentData.preferences;
+        if (!Object.keys(source).length) throw backupError();
+        const result = { ...DEFAULTS, screens: {}, navConfig: [], navReordered: false };
+        for (const [key, value] of Object.entries(source)) {
+            if (key === "screens" || key === "navConfig" || (legacy && key === "navRegistry")) continue;
+            const item = PORTABLE_ITEMS.find((item) => item.key === key) ||
+                (key === "navReordered" ? { type: "toggle" } : legacy && LEGACY_PREFS.get(key));
+            if (!item || !validPreference(item, value)) throw backupError();
+            if (!legacy || !LEGACY_PREFS.has(key)) result[key] = value;
+        }
+        if (legacy) result.rightScale = migrateRightScale(source);
+
+        if (Object.hasOwn(source, "screens")) {
+            if (!isRecord(source.screens)) throw backupError();
+            for (const [key, profile] of Object.entries(source.screens)) {
+                if (!isScreenKey(key) || !isRecord(profile)) throw backupError();
+                const screen = {};
+                for (const [preference, value] of Object.entries(profile)) {
+                    const item = PORTABLE_ITEMS.find((item) => item.key === preference && item.perScreen);
+                    if (!item || !validPreference(item, value)) throw backupError();
+                    screen[preference] = value;
+                }
+                result.screens[key] = screen;
+            }
+        }
+
+        const registry = Object.hasOwn(source, "navRegistry") ? source.navRegistry : {};
+        if (!isRecord(registry)) throw backupError();
+        for (const [key, item] of Object.entries(registry)) {
+            if (["__proto__", "constructor", "prototype"].includes(key) || !isRecord(item) ||
+                Object.entries(item).some(([field, value]) => !["href", "testid", "label", "icon"].includes(field) ||
+                    typeof value !== "string") ||
+                (item.href && !/^(?:\/(?!\/)|https?:\/\/)/i.test(item.href))) throw backupError();
+        }
+        if (Object.hasOwn(source, "navConfig")) {
+            if (!Array.isArray(source.navConfig)) throw backupError();
+            const seen = new Set();
+            let slots = 0;
+            for (const entry of source.navConfig) {
+                if (!isRecord(entry) || Object.keys(entry).some((key) => key !== "key" && key !== "place" &&
+                    !(legacy && key === "slotAssigned" && typeof entry[key] === "boolean")) || typeof entry.key !== "string" ||
+                    !entry.key || !validNavPlace(entry.key, entry.place)) throw backupError();
+                let id = entry.key;
+                if (legacy) {
+                    if (isDropKey(id)) continue;
+                    id = portableNavId(id, Object.hasOwn(registry, id) ? registry[id] : null) || navSlotKey(++slots);
+                    if (seen.has(id)) continue;
+                } else if (!PORTABLE_NAV.has(id) && (documentData.version !== BACKUP_VERSION || id !== navSlotKey(++slots))) {
+                    throw backupError();
+                }
+                if (seen.has(id)) throw backupError();
+                result.navConfig.push({ key: id, place: entry.place });
+                seen.add(id);
+            }
+        }
+        return result;
+    }
+
+    function restoreNavigation(portable, current) {
+        const registry = Object.fromEntries(Object.entries(current.navRegistry || {}).map(([key, item]) => [key, { ...item }]));
+        const profile = Object.values(registry).find((item) => isProfileNav(item) && /^\/[\w]{1,15}\/?$/.test(item.href || ""));
+        const profilePath = profile?.href.replace(/\/$/, "");
+        const keys = new Map();
+        const localOnly = [];
+        for (const entry of current.navConfig || []) {
+            if (isNavSlot(entry.key)) continue;
+            const id = portableNavId(entry.key, registry[entry.key]);
+            if (!id) localOnly.push({ key: entry.key, place: entry.place });
+            else if (!keys.has(id)) keys.set(id, entry.key);
+        }
+        const config = portable.map(({ key: id, place }) => {
+            if (isNavSlot(id)) return { key: id, place };
+            const key = keys.get(id) || id;
+            if (!registry[key]) {
+                const item = { ...PORTABLE_NAV.get(id) };
+                if (profilePath && (id === PROFILE_KEY || id === "p:/i/lists" || id === "p:/i/communities")) {
+                    item.href = id === PROFILE_KEY ? profilePath : profilePath + id.slice("p:/i".length);
+                }
+                registry[key] = item;
+            }
+            return { key, place };
         });
-        panel.append(el("div", { class: "tw-search" },
-            el("div", {}, el("span", { html: '<svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>' }), search)));
+        return { navConfig: [...config, ...localOnly], navRegistry: registry, moreIsNative: true };
+    }
 
-        // ---- corpo: abas com nome + conteúdo em cards (tamanho fixo, não pula entre abas) ----
-        const rail = el("div", { class: "tw-rail" });
+    async function readPreferencesFile(file) {
+        if (!/\.json$/i.test(file.name) || !["", "application/json", "text/json", "text/plain", "application/octet-stream"].includes(file.type)) {
+            throw new Error("Escolha um arquivo JSON de preferências.");
+        }
+        if (file.size === 0 || file.size > BACKUP_MAX_BYTES) {
+            throw new Error("O arquivo deve ter entre 1 byte e 128 KB.");
+        }
+        let text;
+        try { text = await file.text(); }
+        catch { throw new Error("Não foi possível ler o arquivo."); }
+        return decodePreferences(text);
+    }
+
+    function installImportedPreferences(next) {
+        Object.assign(next, restoreNavigation(next.navConfig, settings));
+        let saved;
+        try {
+            saved = localStorage.getItem(LS_KEY);
+            localStorage.setItem(LS_KEY, JSON.stringify(next));
+        } catch { throw new Error("Não foi possível salvar as preferências no navegador."); }
+        const previous = { settings, APPLIED, curScreen };
+        settings = next;
+        APPLIED = null;
+        curScreen = "";
+        try {
+            syncScreen();
+            applySettings();
+        } catch {
+            ({ settings, APPLIED, curScreen } = previous);
+            try {
+                applySettings();
+            } finally {
+                if (saved === null) localStorage.removeItem(LS_KEY);
+                else localStorage.setItem(LS_KEY, saved);
+            }
+            throw new Error("Não foi possível aplicar as preferências.");
+        }
+    }
+
+    function buildPanel() {
+        const existing = document.getElementById("tw-panel");
+        if (existing) return existing;
+        const panel = el("div", { id: "tw-panel" });
+        const title = el("h2", { class: "tw-settings-title", tabindex: "-1" }, "Personalização");
+        const back = el("button", {
+            class: "tw-settings-back", type: "button", title: "Voltar", "aria-label": "Voltar",
+            html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m0 0 6-6m-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+            onclick: () => {
+                if (active !== null) {
+                    const previous = active;
+                    active = null;
+                    renderView();
+                    entries[previous].focus();
+                } else if (inlineSettingsState?.mobile) {
+                    const entry = inlineSettingsState.entry;
+                    closeSettingsPanelContext(panel);
+                    entry?.focus();
+                }
+            },
+        });
+        const close = el("button", {
+            class: "tw-x", type: "button", title: "Fechar", "aria-label": "Fechar",
+            html: CLOSE_SVG, onclick: () => dismissSettingsDialog(panel),
+        });
+        panel.append(el("header", { class: "tw-head" }, back, title, close));
+
+        const search = el("input", {
+            type: "search", placeholder: "Buscar ajuste…", "aria-label": "Buscar ajuste", spellcheck: "false",
+            onkeydown: (event) => { if (event.key !== "Escape") event.stopPropagation(); },
+            onkeyup: (event) => { if (event.key !== "Escape") event.stopPropagation(); },
+        });
+        const searchBox = el("div", { class: "tw-search" },
+            el("div", {},
+                el("span", { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 2a8.5 8.5 0 1 0 5.3 15.14l5 5 1.4-1.4-5-5A8.5 8.5 0 0 0 10.5 2zm0 2a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z"/></svg>' }),
+                search));
+        panel.append(searchBox);
+
         const content = el("div", { class: "tw-content" });
-        const empty = el("div", { class: "tw-empty" }, "Nenhum ajuste encontrado");
-        const sections = [], tabs = [];
-        let active = 0;
+        const controls = new Map();
+        const index = el("ul", { class: "tw-section-index", "aria-label": "Seções de ajustes" });
+        const empty = el("p", { class: "tw-empty", role: "status" }, "Nenhum ajuste encontrado");
+        const sections = [], entries = [];
+        let active = null, sidebarEditor = null;
 
-        const refreshDimming = () => {
-            panel.querySelectorAll("[data-dep]").forEach((row) => row.classList.toggle("dim", !settings[row.getAttribute("data-dep")]));
-        };
+        function refreshDimming() {
+            panel.querySelectorAll("[data-dep]").forEach((row) => {
+                const disabled = !settings[row.getAttribute("data-dep")];
+                row.classList.toggle("dim", disabled);
+                row.querySelector("input").disabled = disabled;
+            });
+        }
 
-        GROUPS.forEach((grp, gi) => {
-            const sec = el("div", { class: "tw-sec" });
-            sec.append(el("div", { class: "tw-sec-title" }, grp.title));
-            let card = null;
-            const add = (row) => { if (!card) sec.append(card = el("div", { class: "tw-card" })); card.append(row); };
+        GROUPS.forEach((grp, i) => {
+            const section = el("section", { class: "tw-sec" });
+            const resultTitle = el("h3", { class: "tw-sec-title tw-result-title" }, grp.title);
+            section.append(resultTitle);
+            const groups = [];
+            let subsection;
             for (const item of grp.items) {
-                const lbl = item.label.toLowerCase();
+                if (!subsection || item.heading) {
+                    const container = el("div", { class: "tw-subsection" });
+                    const heading = item.heading && el("h3", { class: "tw-sec-title" }, item.heading);
+                    if (heading) container.append(heading);
+                    subsection = { container, rows: [] };
+                    groups.push(subsection);
+                    section.append(container);
+                }
+                const label = item.label.toLowerCase();
+                const descriptionId = "tw-description-" + item.key;
+                const description = el("span", { id: descriptionId, class: "tw-option-description" }, item.description);
+                const labelText = el("span", { class: "tw-rowlbl" },
+                    el("span", { class: "tw-option-title" }, item.label), description);
+                const accessibleLabel = { "aria-label": item.label, "aria-describedby": descriptionId };
+                let row;
                 if (item.type === "slider") {
-                    const valEl = el("span", { class: "val" }, String(settings[item.key]));
+                    const value = el("span", { class: "val" }, String(settings[item.key]));
                     const input = el("input", {
-                        type: "range", min: item.min, max: item.max, step: item.step || 1, value: settings[item.key],
-                        oninput: (e) => {
-                            settings[item.key] = +e.target.value; valEl.textContent = e.target.value;
+                        type: "range", min: item.min, max: item.max, step: item.step || 1, value: settings[item.key], ...accessibleLabel,
+                        oninput: (event) => {
+                            settings[item.key] = +event.target.value;
+                            value.textContent = event.target.value;
                             if (item.perScreen) saveScreenPrefs(); else save();
                             applySettings();
                         },
                     });
-                    if (item.key === "centerW") { widthValEl = valEl; widthInputEl = input; widthHint(); }   // pode virar "900 → 740"
-                    add(el("div", { class: "tw-slider", "data-dep": item.dep, "data-label": lbl },
-                        el("div", { class: "lab" }, el("span", {}, item.label), valEl), input));
+                    if (item.key === "centerW") { widthValEl = value; widthInputEl = input; }
+                    controls.set(item.key, (next) => { input.value = next; value.textContent = String(next); });
+                    row = el("div", { class: "tw-slider", "data-dep": item.dep },
+                        el("div", { class: "lab" }, labelText, value), input);
                 } else if (item.type === "select") {
-                    const sel = el("select", { onchange: (e) => { settings[item.key] = e.target.value; save(); applySettings(); if (item.key === "homeDefault") applyHomeTab(); } },
-                        ...item.options.map((o) => el("option", { value: o.value, ...(settings[item.key] === o.value ? { selected: "" } : {}) }, o.label)));
-                    add(el("div", { class: "tw-row", "data-label": lbl }, el("span", { class: "tw-rowlbl" }, item.label), sel));
+                    const select = el("select", {
+                        ...accessibleLabel,
+                        onchange: (event) => {
+                            settings[item.key] = event.target.value;
+                            save(); applySettings();
+                            if (item.key === "homeDefault") applyHomeTab();
+                        },
+                    }, ...item.options.map((option) => el("option", {
+                        value: option.value, ...(settings[item.key] === option.value ? { selected: "" } : {}),
+                    }, option.label)));
+                    controls.set(item.key, (next) => { select.value = next; });
+                    row = el("div", { class: "tw-row" }, labelText, select);
                 } else if (item.type === "sidebar") {
-                    card = null;
-                    sec.append(buildSidebarWidget());
+                    sidebarEditor = el("div");
+                    row = el("div", {}, el("div", { class: "tw-row" }, labelText), sidebarEditor);
                 } else {
                     const input = el("input", {
-                        type: "checkbox", ...(settings[item.key] ? { checked: "" } : {}),
-                        onchange: (e) => { settings[item.key] = e.target.checked; save(); applySettings(); refreshDimming(); if (item.key === "hideForYou") applyHomeTab(); if (item.key === "ageBypass") toast(e.target.checked ? "Bypass ligado — recarregue p/ efeito total" : "Bypass desligado — recarregue"); },
+                        type: "checkbox", role: "switch", ...accessibleLabel,
+                        ...(settings[item.key] ? { checked: "" } : {}),
+                        onchange: (event) => {
+                            settings[item.key] = event.target.checked;
+                            save(); applySettings(); refreshDimming();
+                            if (item.key === "hideForYou") applyHomeTab();
+                            if (item.key === "ageBypass") toast(event.target.checked ? "Bypass ligado — recarregue p/ efeito total" : "Bypass desligado — recarregue");
+                        },
                     });
-                    add(el("label", { class: "tw-row", "data-dep": item.dep, "data-label": lbl },
-                        el("span", { class: "tw-rowlbl" }, item.label),
-                        el("span", { class: "tw-sw" }, input, el("i", {}))));
+                    controls.set(item.key, (next) => { input.checked = next; });
+                    row = el("label", { class: "tw-row", "data-dep": item.dep },
+                        labelText,
+                        el("span", { class: "tw-sw" }, input, el("i", {})));
                 }
+                subsection.container.append(row);
+                subsection.rows.push({ row, label, sidebar: item.type === "sidebar" });
             }
-            content.append(sec);
-            sections.push(sec);
-
-            const tab = el("button", { class: "tw-tab", type: "button", title: grp.title,
-                html: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[gi] || ICONS[0]}"/></svg>` }, el("span", {}, grp.title));
-            tab.addEventListener("click", () => { search.value = ""; showTab(gi); });
-            rail.append(tab);
-            tabs.push(tab);
+            sections.push({ section, resultTitle, groups });
+            const entry = el("button", {
+                class: "tw-section-link", type: "button",
+                onclick: () => {
+                    active = i;
+                    renderView();
+                    title.focus();
+                },
+            },
+                el("span", { class: "tw-section-icon", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICONS[i] + '"/></svg>' }),
+                el("span", {}, grp.title),
+                el("span", { class: "tw-section-chevron", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>' }));
+            entries.push(entry);
+            index.append(el("li", {}, entry));
         });
+        content.append(index, ...sections.map(({ section }) => section), empty);
+        panel.append(content);
 
-        content.append(empty);
-        panel.append(el("div", { class: "tw-body" }, rail, content));
-
-        // um card some quando a busca esconde todas as linhas dele
-        const syncCards = (sec) => sec.querySelectorAll(".tw-card").forEach((c) => {
-            c.style.display = [...c.children].some((r) => r.style.display !== "none") ? "" : "none";
-        });
-
-        function showTab(i) {
-            active = i;
-            empty.style.display = "none";
-            sections.forEach((sec, idx) => {
-                sec.style.display = idx === i ? "block" : "none";
-                sec.querySelectorAll("[data-label]").forEach((r) => (r.style.display = ""));
-                syncCards(sec);
+        function renderView() {
+            const atIndex = active === null;
+            const query = atIndex ? search.value.trim().toLowerCase() : "";
+            title.textContent = atIndex ? "Personalização" : GROUPS[active].title;
+            panel.toggleAttribute("data-tw-settings-index", atIndex);
+            searchBox.hidden = !atIndex;
+            index.hidden = !atIndex || !!query;
+            let any = false;
+            sections.forEach(({ section, resultTitle, groups }, i) => {
+                const show = active === i || !!query;
+                let hasMatches = false;
+                for (const { container, rows } of groups) {
+                    let groupMatches = false;
+                    for (const { row, label, sidebar } of rows) {
+                        row.hidden = !!query && !label.includes(query);
+                        if (!row.hidden) groupMatches = true;
+                        if (show && !row.hidden && sidebar && !sidebarEditor.firstElementChild) sidebarEditor.append(buildSidebarWidget());
+                    }
+                    container.hidden = !groupMatches;
+                    hasMatches ||= groupMatches;
+                }
+                section.hidden = !show || !hasMatches;
+                resultTitle.hidden = !query;
+                any ||= !section.hidden;
             });
-            tabs.forEach((tb, idx) => tb.classList.toggle("active", idx === i));
+            empty.hidden = !query || any;
             content.scrollTop = 0;
         }
+        search.addEventListener("input", renderView);
 
-        search.addEventListener("input", () => {
-            const q = search.value.trim().toLowerCase();
-            if (!q) { showTab(active); return; }
-            tabs.forEach((tb) => tb.classList.remove("active"));
-            let any = false;
-            sections.forEach((sec) => {
-                let vis = false;
-                sec.querySelectorAll("[data-label]").forEach((r) => {
-                    const m = r.getAttribute("data-label").indexOf(q) !== -1;
-                    r.style.display = m ? "" : "none";
-                    if (m) { vis = true; any = true; }
-                });
-                sec.style.display = vis ? "block" : "none";
-                syncCards(sec);
-            });
-            empty.style.display = any ? "none" : "block";
+        const status = el("p", { class: "tw-backup-status", role: "status", "aria-atomic": "true" });
+        const picker = el("input", { type: "file", accept: ".json,application/json", hidden: "" });
+        const importButton = el("button", {
+            class: "tw-backup-action", type: "button", onclick: () => picker.click(),
+        }, "Importar preferências");
+        picker.addEventListener("change", async () => {
+            const file = picker.files[0];
+            picker.value = "";
+            if (!file || importButton.disabled) return;
+            const returnFocus = document.activeElement === importButton;
+            importButton.disabled = true;
+            status.textContent = "Lendo preferências…";
+            try {
+                installImportedPreferences(await readPreferencesFile(file));
+                applyHomeTab();
+                for (const [key, update] of controls) update(settings[key]);
+                if (sidebarEditor) {
+                    sidebarEditor.replaceChildren();
+                    sbRender = null;
+                }
+                renderView();
+                refreshDimming();
+                status.textContent = navCfg().some(({ key }) => isNavSlot(key))
+                    ? "Preferências importadas e salvas. Vincule os espaços dos itens personalizados em Navegação principal."
+                    : "Preferências importadas e salvas.";
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                importButton.disabled = false;
+                if (returnFocus && panel.classList.contains("open") && document.activeElement === document.body) {
+                    importButton.focus({ preventScroll: true });
+                }
+            }
         });
+        const exportButton = el("button", {
+            class: "tw-backup-action", type: "button", onclick: () => {
+                let url;
+                try {
+                    const text = JSON.stringify(exportPreferences(settings), null, 2);
+                    const blob = new Blob([text], { type: "application/json" });
+                    if (blob.size > BACKUP_MAX_BYTES) throw backupError();
+                    url = URL.createObjectURL(blob);
+                    const link = el("a", { href: url, download: "x-preferencias.json", hidden: "" });
+                    document.body.append(link);
+                    try { link.click(); } finally { link.remove(); }
+                    status.textContent = "Download das preferências solicitado.";
+                } catch {
+                    status.textContent = "Não foi possível exportar as preferências.";
+                } finally {
+                    if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }
+            },
+        }, "Exportar preferências");
 
-        // ---- rodapé ----
         panel.append(el("div", { class: "tw-foot" },
+            importButton, exportButton, picker,
             el("button", { class: "tw-reset", type: "button", onclick: () => {
-                settings = { ...DEFAULTS }; save(); panel.remove(); fab.remove(); buildPanel(); applySettings();
+                const reopen = inlineSettingsState?.panel === panel;
+                if (reopen) closeSettingsPanelContext(panel);
+                settings = { ...DEFAULTS }; save(); panel.remove(); applySettings();
+                if (reopen) openSettingsPanelFromEntry();
             } }, "Restaurar padrões"),
-            el("small", {}, "Salvo automaticamente")));
+            el("small", {}, "Salvo automaticamente"), status));
 
-        fab.addEventListener("click", () => { panel.classList.toggle("open"); refreshDimming(); if (panel.classList.contains("open")) { captureSidebar(); if (sbRender) sbRender(); } });
-        // "clicou fora → fecha" é registrado UMA vez no documento: "Restaurar padrões" reconstrói o
-        // painel, e sem esta guarda cada reset deixava mais um listener preso ao painel já removido.
-        if (!panelClickBound) {
-            panelClickBound = true;
-            document.addEventListener("click", (e) => {
-                const p = document.getElementById("tw-panel"), f = document.getElementById("tw-fab");
-                if (p && !p.contains(e.target) && (!f || (e.target !== f && !f.contains(e.target)))) p.classList.remove("open");
-            });
-        }
-
-        document.body.append(fab, panel);
-        showTab(0);
+        document.body.append(panel);
+        renderView();
         refreshDimming();
+        return panel;
     }
 
     // ===================================================================== //
     //  Bootstrap                                                            //
     // ===================================================================== //
-    // Blur de mídia num agendador por rAF — NÃO no refresh debounced. O debounce fica faminto enquanto
-    // o X muta sem parar (timeline rolando), aplicando o blur só quando você para. Via rAF ele roda
-    // durante a atividade → blur na hora. Coalescido (1 rAF por frame).
-    let mediaRaf = 0;
-    const scheduleMedia = () => {
-        // bail no AGENDAMENTO: sem blur, não enfileira rAF nenhum por frame de scroll
-        if (mediaRaf || !settings.blurMedia) return;
-        mediaRaf = requestAnimationFrame(() => { mediaRaf = 0; applyBlurMedia(); });
-    };
+    // Feed work can be batched without delaying rail or tab changes.
+    let contentWorkTimer = null;
+    function scheduleContentWork() {
+        if (contentWorkTimer !== null) return;
+        contentWorkTimer = setTimeout(() => {
+            contentWorkTimer = null;
+            if (settings.ageBypass) installAgeBypass();
+            hideDiscover();
+            if (isBookmarks()) syncBookmarks();
+        }, 200);
+    }
 
-    // Re-apply the JS-driven bits after X re-renders the shell, and keep the panel alive (debounced — não-urgente).
-    const refresh = debounce(() => {
-        if (location.pathname !== lastPath) {                                // só em navegação SPA
-            lastPath = location.pathname;
-            document.documentElement.classList.toggle("tw-home", isHome());  // tw-home só muda com o path
-            document.documentElement.classList.toggle("tw-wide", !!settings.wide && !isTwoPane());
-            scheduleHomeTab();
-            syncBookmarksPageChange();
+    function syncRoute() {
+        if (location.pathname === layoutPath) return;
+        const wasHome = isHomePath(backgroundPath);
+        const wasWorkspace = isWorkspaceRoute(backgroundPath);
+        syncLayoutRoute();
+        // A settings overlay keeps the same Home visit underneath it.
+        if (isHomePath(backgroundPath) !== wasHome) applyHomeTab();
+        else if (isHome()) syncHomeTabs();
+        if (isWorkspaceRoute(backgroundPath) !== wasWorkspace) syncSidebarButtons();
+        syncBookmarksPageChange();
+        scheduleContentWork();
+    }
+
+    function changedBranch(records, selector, includeDescendants = true) {
+        return records.some(({ target, addedNodes, removedNodes }) => {
+            const element = target.nodeType === 1 ? target : target.parentElement;
+            if (includeDescendants && element?.closest(selector)) return true;
+            for (const nodes of [addedNodes, removedNodes]) {
+                for (const node of nodes) {
+                    if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    const tablistSelector = PRIMARY_SEL + ' [role="tablist"]';
+    const accountSelector = '[data-testid="SideNav_AccountSwitcher_Button"], [aria-haspopup="menu"]:is([aria-label*="conta" i], [aria-label*="account" i])';
+    const layoutParts = [APP_MAIN, LEGACY_COLUMN, APP_FRAME].join(", ");
+    const themeObserver = new MutationObserver(syncTheme);
+    function observeTheme() {
+        const options = { attributeFilter: ["class", "style"] };
+        themeObserver.disconnect();
+        themeObserver.observe(document.documentElement, options);
+        if (document.body) themeObserver.observe(document.body, options);
+        syncTheme();
+    }
+    window.navigation?.addEventListener("currententrychange", syncRoute);
+    window.addEventListener("popstate", syncRoute);
+    window.addEventListener("pageshow", syncRoute);
+    // Reconcile only the affected surfaces in the same mutation batch, before paint.
+    new MutationObserver((records) => {
+        syncRoute();
+        if (changedBranch(records, "body", false)) observeTheme();
+        const layoutChanged = changedBranch(records, layoutParts, false);
+        const navChanged = changedBranch(records, NAV_SEL);
+        const composeChanged = changedBranch(records, COMPOSE_BUTTON);
+        const accountChanged = changedBranch(records, accountSelector);
+        const rightChanged = changedBranch(records, RIGHT_SEL);
+        const menuChanged = changedBranch(records, '[role="menu"]');
+        if (layoutChanged && isSettingsRoute(layoutPath)) syncLayoutRoute();
+        if (navChanged || (menuChanged && nativeMoreOpen())) {
+            applySidebar();
+            fillMoreMenu();
         }
-        if (settings.ageBypass) installAgeBypass();   // re-tenta o patch do bypass (idempotente) até pegar — corrige a corrida do F5
-        syncTheme();                                  // o X troca a paleta ao vivo (Configurações → Exibição)
-        markShell();                                  // no-op se o shell já está marcado e vivo (só re-acha se o X remontou)
-        applyColumns();                               // a nav só existe depois que o shell hidrata (no-op se nada mudou)
-        syncSidebarButtons();
-        if (!document.getElementById("tw-fab")) buildPanel();
-        applySidebar();
-        hideDiscover();
-        if (settings.hideSports || settings.hideSportsTabs) markSports();
-        if (isBookmarks()) syncBookmarks();
-    }, 200);
+        if (composeChanged) syncComposeButton();
+        if (layoutChanged || navChanged || accountChanged || rightChanged) syncSidebarButtons();
+        if (menuChanged || accountChanged) syncAccountSettingsShortcut();
+        if (rightChanged) {
+            markRightCards();
+            markSports();
+        }
+        if (layoutChanged || (observedSportsTablist && !observedSportsTablist.isConnected) ||
+            (!observedSportsTablist && changedBranch(records, tablistSelector))) syncHomeTabs();
+        const surface = inlineSettingsState;
+        if (surface && (!surface.dialog.isConnected || surface.section.parentElement !== surface.pane || location.pathname !== surface.path)) {
+            closeSettingsPanelContext(surface.panel);
+            if (surface.dialog.isConnected && location.pathname === surface.path) openSettingsPanelFromEntry(surface.panel);
+        }
+        if (isSettingsRoute(layoutPath) && changedBranch(records, NATIVE_SETTINGS_DIALOG)) {
+            syncSettingsShortcut();
+        }
+        if (settings.ageBypass || layoutChanged || changedBranch(records, PRIMARY_SEL)) scheduleContentWork();
+    }).observe(document.documentElement, {
+        childList: true, subtree: true, characterData: true, attributeFilter: ["aria-expanded", "aria-label", "href", "src"],
+    });
 
-    // UM único observer de documento inteiro pra tudo (em vez de dois → 1 callback por mutação):
-    //  • captura SÍNCRONA dos itens do menu "Mais" quando ele abre (some do DOM ao fechar);
-    //  • blur de mídia via rAF durante a atividade;
-    //  • refresh debounced (painel/home/settings) quando aquieta.
-    new MutationObserver((muts) => {
-        // captura SÍNCRONA dos itens do menu "Mais" quando ele abre (some do DOM ao fechar)
-        for (const mu of muts) for (const n of mu.addedNodes) {
-            if (n.nodeType !== 1) continue;
-            if ((n.matches && n.matches('[role="menu"]')) || (n.querySelector && n.querySelector('[role="menu"]'))) {
-                captureSidebar(); fillMoreMenu();
-                requestAnimationFrame(() => { captureSidebar(); fillMoreMenu(); });   // aria-expanded pode virar um frame depois
-                break;
+    function writeSharedLink(text) {
+        const writeFromPage = () => navigator.clipboard.writeText(text);
+        if (typeof GM_setClipboard === "function") {
+            try {
+                // The userscript manager can write even when the page clipboard lacks permission.
+                return Promise.resolve(GM_setClipboard(text, "text")).catch(writeFromPage);
+            } catch {
+                return writeFromPage();
             }
         }
-        scheduleMedia();
-        refresh();
-    }).observe(document.documentElement, { childList: true, subtree: true });
+        return writeFromPage();
+    }
 
-    // Direct copy: clicar em "Compartilhar" copia o link do post na hora (sem abrir o dropdown).
-    // Capture-phase + stopPropagation → roda antes do handler do X e impede o menu de abrir.
-    document.addEventListener("click", (e) => {
-        if (!settings.directShare || !e.target.closest) return;
-        // na barra de ações do post; o rótulo varia por idioma e por tela ("Compartilhar post", "Share post"…)
-        const btn = e.target.closest('article [role="group"] button[aria-label^="Compartilhar"], article [role="group"] button[aria-label^="Share"]');
-        if (!btn) return;
-        const url = tweetUrl(btn.closest("article"));
-        if (!url) return;                 // não resolveu o permalink → deixa o X abrir o menu nativo
-        e.preventDefault();
-        e.stopPropagation();
-        // só avisa "copiado" no SUCESSO: writeText pode REJEITAR async (aba sem foco/permissão negada) →
-        // o catch síncrono não pega isso; sem o then a gente mentiria "copiado" + unhandled rejection.
+    const nativeShareFallback = new WeakSet();
+    function findShareButton(target) {
+        if (typeof GM_setClipboard !== "function" && !navigator.clipboard?.writeText) return null;
+        return target?.closest?.('button[data-engagement-action="share"], article [role="group"] button:is([aria-label^="Compartilhar"], [aria-label^="Share"])');
+    }
+
+    // X opens the menu on mousedown. Preserve focus and let click handle copying.
+    window.addEventListener("mousedown", (e) => {
+        if (!settings.directShare || e.button !== 0) return;
+        const btn = findShareButton(e.target);
+        const article = btn?.closest('article, [role="article"]');
+        if (article && !nativeShareFallback.has(btn) && tweetUrl(article)) e.stopImmediatePropagation();
+    }, true);
+
+    window.addEventListener("click", (e) => {
+        if (!settings.directShare || e.button !== 0) return;
+        const btn = findShareButton(e.target);
+        const article = btn?.closest('article, [role="article"]');
+        if (!article || nativeShareFallback.has(btn)) return;
+        const url = tweetUrl(article);
+        if (!url) return;
+        let copy;
         try {
-            const p = navigator.clipboard.writeText(url);
-            if (p && p.then) p.then(() => toast("Link copiado"), () => {});
-            else toast("Link copiado");
-        } catch (err) {}
+            copy = writeSharedLink(settings.shareNoTrackers ? stripTrackers(url) : url);
+        } catch (error) {
+            copy = Promise.reject(error);
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        Promise.resolve(copy).then(() => toast("Link copiado"), () => {
+            if (!btn.isConnected || btn.disabled) return;
+            nativeShareFallback.add(btn);
+            try {
+                if (btn.matches('[data-engagement-action="share"][aria-haspopup="menu"]')) {
+                    btn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, composed: true, buttons: 1 }));
+                } else {
+                    btn.click();
+                }
+            } finally {
+                nativeShareFallback.delete(btn);
+            }
+        });
     }, true);
 
     // Bookmarks: seleção por clique no card (capture phase para impedir abertura do post/links)
@@ -2758,22 +3372,9 @@
     document.addEventListener("fullscreenchange", onFullscreenChange);
     document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 
-    let initialWorkTask = null;
-    function scheduleInitialWork() {
-        if (initialWorkTask !== null) return;
-        const run = () => {
-            initialWorkTask = null;
-            applySettings();             // DOM-dependent work after the first paint
-            buildPanel();
-            scheduleHomeTab();           // honor the default timeline on first home load
-            applySidebar();              // monta/aplica a sidebar gerenciada
-            if (isBookmarks()) syncBookmarks();
-        };
-        if (typeof requestIdleCallback === "function") initialWorkTask = requestIdleCallback(run, { timeout: 500 });
-        else initialWorkTask = setTimeout(run, 0);
-    }
     // Classes can be set as soon as <html> exists, before DOM is ready.
-    document.documentElement && applySettings();
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scheduleInitialWork);
-    else scheduleInitialWork();
-})();
+    observeTheme();
+    applySettings();
+    if (isSettingsRoute(location.pathname)) syncSettingsShortcut();
+    scheduleContentWork();
+});

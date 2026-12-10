@@ -23,9 +23,7 @@ assert.doesNotMatch(twitter, /new\s+IntersectionObserver/);
 assert.doesNotMatch(twitter, /HTMLMediaElement\.prototype\.pause/);
 assert.doesNotMatch(twitter, /\.pause\s*=\s*function/);
 assert.doesNotMatch(twitter, /addEventListener\(["']pause["']/);
-const twitterMedia = section(twitter, "const scheduleMedia", "// Re-apply");
-assert.match(twitterMedia, /applyBlurMedia\(\)/);
-assert.doesNotMatch(twitterMedia, /observeVideos|autoplay/);
+assert.doesNotMatch(twitter, /scheduleMedia|applyBlurMedia|tw-(?:capMedia|blurMedia|blur-bg|blur-video|media-h)/);
 
 // Cenário Instagram: o primeiro paint não pode pagar o parse completo do JSON
 // server-rendered, e cards novos entram numa inserção em lote sem reflow por item.
