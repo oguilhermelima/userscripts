@@ -33,7 +33,7 @@ const {
     decodePreferences, exportPreferences, installImportedPreferences, readPreferencesFile, getSettings, assignNavSlot,
 } = vm.runInNewContext([
     section("    const GROUPS", "    const PRIMARY_SEL"),
-    section("    const DEFAULTS", "    try {\n        const { siteScale"),
+    section("    const DEFAULTS", "    try {\n        const stored"),
     section("    const MORE_KEY", "    const HIST_KEY"),
     section("    const DROP_KEYS", "    const DROP_CSS"),
     section("    const canonicalNavPath", "    const navIdentity"),

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X (Twitter) — Control Panel, Wide Layout & Age Bypass
 // @namespace    x-declutter-wide
-// @version      4.0.0
+// @version      4.0.1
 // @author       oguilhermelima
 // @description  X/Twitter control panel for a wider layout, decluttered sidebars, live preferences, and sensitive-content handling.
 // @match        https://x.com/*
@@ -126,6 +126,7 @@
     const DEFAULTS = Object.fromEntries(ITEMS.map((i) => [i.key, i.def]));
 
     const LS_KEY = "tw-panel-settings-v1";
+    const SETTINGS_VERSION = 4;
     function migrateRightScale({ siteScale, rightFont, rightScale }) {
         const scale = rightFont === true ? rightScale ?? 120
             : rightFont === false ? siteScale
@@ -133,14 +134,23 @@
         return Math.min(160, Math.max(100, Number(scale) || 100));
     }
     let settings = { ...DEFAULTS };
-    const save = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {} };
+    function persistSettings(value) {
+        localStorage.setItem(LS_KEY, JSON.stringify({ ...value, settingsVersion: SETTINGS_VERSION }));
+    }
+    const save = () => { try { persistSettings(settings); } catch (e) {} };
     try {
-        const { siteScale, rightFont, rightScale, ...saved } = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+        const stored = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+        // v3 wrote its full set of defaults. Unmarked v4 already writes minimalCompose.
+        const legacyV3 = stored.settingsVersion === undefined && !Object.hasOwn(stored, "minimalCompose") &&
+            ["capMedia", "mediaHeight", "blurMedia", "rightFont"].every((key) => Object.hasOwn(stored, key));
+        const { settingsVersion, siteScale, rightFont, rightScale, ...saved } = stored;
         const retiredMedia = ["capMedia", "mediaHeight", "blurMedia"].filter((key) => Object.hasOwn(saved, key));
         for (const key of retiredMedia) delete saved[key];
-        Object.assign(settings, saved);
-        settings.rightScale = migrateRightScale({ siteScale, rightFont, rightScale });
-        if (retiredMedia.length) save();
+        if (!legacyV3) {
+            Object.assign(settings, saved);
+            settings.rightScale = migrateRightScale({ siteScale, rightFont, rightScale });
+        }
+        if (legacyV3 || retiredMedia.length) save();
     } catch (e) {}
 
     // ---- preferências POR MONITOR (hoje só a largura) ---------------------- //
@@ -1503,6 +1513,9 @@
     //  pruneMore e o moveSettings.)                                            //
     //  --- SELETORES do X num lugar só (ajuste aqui se o X mudar o DOM) ---     //
     const NAV_SEL = ':is(header[role="banner"] nav[role="navigation"], nav[aria-label="Principal"])';
+    const ACCOUNT_TRIGGER_SEL = '[data-testid="SideNav_AccountSwitcher_Button"], [aria-haspopup="menu"]:is([aria-label*="conta" i], [aria-label*="account" i])';
+    const ACCOUNT_MENU_SEL = '[role="menu"], [data-testid="UserFlyout"]';
+    const ACCOUNT_LOGOUT_SEL = '[data-testid="AccountSwitcher_Logout_Button"], a:is([href="/logout"], [href^="/logout?"], [href^="/i/flow/logout"])';
     // botões também: "Chamadas" não é link, então ficava fora da lista
     const NAV_ITEM_SEL = 'a[role="link"], a[href], [role="link"], button';
     // o "Mais" nativo muda de testid/rótulo entre versões do X: isNativeMore() o acha e marca com
@@ -1510,7 +1523,7 @@
     // especificidade alta de propósito: o modo compacto força display:flex !important em "nav button"
     const MORE_NATIVE_SEL = 'html ' + NAV_SEL + ' [data-tw-native-more][data-tw-native-more]';
     const isNativeMore = (n) => {
-        if (n.closest("[data-tw-inj]")) return false;
+        if (n.closest("[data-tw-inj], [data-tw-account-menu-proxy]") || n.matches(ACCOUNT_TRIGGER_SEL)) return false;
         if (/More_Menu/.test(n.getAttribute("data-testid") || "")) return true;
         return /^(mais|more)\b/i.test((n.getAttribute("aria-label") || "").trim()) || n.getAttribute("aria-haspopup") === "menu";
     };
@@ -1520,6 +1533,36 @@
         for (const n of nav.querySelectorAll('[data-testid*="More_Menu"], [aria-haspopup="menu"], a, button, [role="link"], [role="button"]')) {
             if (isNativeMore(n) && !n.hasAttribute("data-tw-native-more")) n.setAttribute("data-tw-native-more", "");
         }
+    }
+    function linkedMenu(trigger) {
+        const controlled = document.getElementById(trigger.getAttribute("aria-controls") || "");
+        if (controlled) {
+            if (controlled.matches(ACCOUNT_MENU_SEL)) return controlled;
+            const menu = controlled.querySelector(ACCOUNT_MENU_SEL);
+            if (menu) return menu;
+        }
+        if (trigger.id) {
+            return document.querySelector('[role="menu"][aria-labelledby~="' + CSS.escape(trigger.id) + '"]');
+        }
+        return null;
+    }
+    const isAccountMenu = (menu) => menu.matches('[data-testid="UserFlyout"]') || !!menu.querySelector(ACCOUNT_LOGOUT_SEL);
+    let markedMoreMenu = null;
+    function getNativeMoreMenu() {
+        const trigger = document.querySelector(MORE_NATIVE_SEL + '[aria-expanded="true"]');
+        let menu = trigger && linkedMenu(trigger);
+        if (menu && isAccountMenu(menu)) menu = null;
+        if (trigger && !menu) {
+            const candidates = [...document.querySelectorAll('[role="menu"]')]
+                .filter((candidate) => !isAccountMenu(candidate) && candidate.getClientRects().length);
+            if (candidates.length === 1) menu = candidates[0];
+        }
+        if (markedMoreMenu !== menu) {
+            markedMoreMenu?.removeAttribute("data-tw-more-menu");
+            menu?.setAttribute("data-tw-more-menu", "");
+            markedMoreMenu = menu;
+        }
+        return menu;
     }
     const MORE_KEY = "_more";
     const PROFILE_KEY = "t:AppTabBar_Profile_Link";
@@ -1600,18 +1643,25 @@
     // varre nav + qualquer menu aberto, mescla no registro e adiciona novos ao config
     function captureSidebar() {
         const reg = navReg(), cfg = navCfg();
+        const nativeItems = new Map();
         let touched = false;
         const add = (info, place) => {
-            if (!info.key || info.key === "l:" || !info.label || isDropKey(info.key) || POST_ACTION_RE.test(info.href)) return;
+            if (!info.key || info.key === "l:" || isDropKey(info.key) || POST_ACTION_RE.test(info.href)) return;
             const identity = navIdentity(info);
-            const existing = cfg.find((entry) => navIdentity(reg[entry.key]) === identity);
+            const existing = cfg.find((entry) => {
+                const previous = reg[entry.key];
+                return navIdentity(previous) === identity ||
+                    (!!info.testid && !previous?.href && previous?.testid === info.testid);
+            });
             const key = existing?.key || info.key;
             const prev = reg[key] || {};
+            if (!info.label && !prev.label) return;
             const icon = info.icon || prev.icon || "";
-            if (!prev.label || prev.label !== info.label || (info.icon && prev.icon !== info.icon) ||
+            if (!prev.label || (info.label && prev.label !== info.label) || (info.icon && prev.icon !== info.icon) ||
                 prev.href !== info.href || prev.testid !== info.testid) touched = true;
             reg[key] = { label: info.label || prev.label, href: info.href || prev.href || "", testid: info.testid || prev.testid || "", icon };
             if (!cfg.some((c) => c.key === key)) { cfg.push({ key, place }); if (APPLIED) APPLIED.push({ key, place }); touched = true; }
+            if (place === "bar" && !nativeItems.has(key)) nativeItems.set(key, info);
         };
 
         for (const k of [...new Set([...DROP_KEYS, ...Object.keys(reg).filter((x) => isDropKey(x) || POST_ACTION_RE.test(reg[x].href || ""))])]) {
@@ -1659,17 +1709,19 @@
         if (!cfg.some((c) => c.key === MORE_KEY) && cfg.some((c) => c.place === "bar")) {
             cfg.push({ key: MORE_KEY, place: "bar" }); if (APPLIED) APPLIED.push({ key: MORE_KEY, place: "bar" }); touched = true;
         }
-        if (nativeMoreOpen()) for (const m of document.querySelectorAll('[role="menu"] a[href]:not([data-tw-menu-inj])')) add(readEl(m), "more");
+        const menu = getNativeMoreMenu();
+        if (menu) for (const m of menu.querySelectorAll('a[href]:not([data-tw-menu-inj])')) add(readEl(m), "more");
         if (dedupeNavConfig(cfg, reg)) touched = true;
+        if (APPLIED) dedupeNavConfig(APPLIED, reg);
         if (touched) save();
-        return touched;
+        return nativeItems;
     }
 
     // fora da lista: nossos injetados, um aninhado em outro item, o "Mais" nativo e o "Postar"
     function skipNavEl(a) {
         if (a.closest("[data-tw-inj]")) return true;
         if (a.parentElement && a.parentElement.closest('a,button,[role="link"]')) return true;
-        if (isNativeMore(a) || a.getAttribute("data-testid") === "SideNav_NewTweet_Button") return true;
+        if (a.matches?.(ACCOUNT_TRIGGER_SEL) || isNativeMore(a) || a.getAttribute("data-testid") === "SideNav_NewTweet_Button") return true;
         // Articles is a real navigation destination under /compose/articles; only exclude
         // the post composer shortcuts that are actions rather than sidebar destinations.
         return /\/compose\/(?:post|tweet)(?:[/?#]|$)/.test(a.getAttribute("href") || "");
@@ -1685,28 +1737,57 @@
         return null;
     }
     // clona um item nativo como template e troca href/label/ícone (herda o estilo exato do X)
-    function cloneNav(template, item, key) {
-        const node = template.cloneNode(true);
-        node.setAttribute("data-tw-inj", key);
-        node.removeAttribute("aria-current");
-        // sem o testid do template: senão as regras de ordem/ocultar do item original pegam o clone também
-        node.removeAttribute("data-testid");
-        node.querySelectorAll("[data-testid]").forEach((n) => n.removeAttribute("data-testid"));
-        if (item.href) { try { node.href = new URL(item.href, location.origin).href; } catch (e) { node.setAttribute("href", item.href); } }
-        if (item.label) node.setAttribute("aria-label", item.label);
-        // troca SÓ o conteúdo do <svg> do template (mantém classe/tamanho/cor do X), não o svg inteiro
-        const svg = node.querySelector("svg");
-        if (svg && item.icon) {
-            const t = document.createElement("div"); t.innerHTML = item.icon; const src = t.querySelector("svg");
-            if (src) {
+    const NAV_LINK_SVG = '<svg data-icon="tw-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m10 13 4-4M8 15l-1 1a3 3 0 1 0 4 4l4-4a3 3 0 0 0 0-4m1-3 1-1a3 3 0 0 0-4-4l-4 4a3 3 0 0 0 0 4" stroke-linecap="round"/></svg>';
+    const cloneMetadata = new WeakMap();
+    function setShortcutAppearance(node, item) {
+        const [first, ...otherIcons] = node.querySelectorAll("svg");
+        if (first || node.hasAttribute("data-tw-inj")) {
+            const icon = el("template", { html: item.icon || NAV_LINK_SVG });
+            const glyph = icon.content.querySelector("svg") || el("template", { html: NAV_LINK_SVG }).content.firstElementChild;
+            if (first) {
                 for (const attr of ["viewBox", "data-icon", "fill", "stroke", "stroke-width"]) {
-                    if (src.hasAttribute(attr)) svg.setAttribute(attr, src.getAttribute(attr));
-                    else svg.removeAttribute(attr);
+                    if (glyph.hasAttribute(attr)) first.setAttribute(attr, glyph.getAttribute(attr));
+                    else first.removeAttribute(attr);
                 }
-                svg.innerHTML = src.innerHTML;
+                first.replaceChildren(...glyph.childNodes);
+                first.parentElement.classList.remove("opacity-0");
+                for (const old of otherIcons) old.remove();
+            } else {
+                glyph.setAttribute("width", "1em");
+                glyph.setAttribute("height", "1em");
+                node.prepend(glyph);
             }
         }
-        for (const sp of node.querySelectorAll("span")) { if (sp.textContent.trim() && !sp.querySelector("*")) { sp.textContent = item.label; break; } }
+        if (item.label) {
+            node.setAttribute("aria-label", item.label);
+            const label = node.querySelector("[data-label]") ||
+                [...node.querySelectorAll("span")].find((span) => span.textContent.trim() && !span.querySelector("*"));
+            if (label) {
+                label.textContent = item.label;
+                if (label.hasAttribute("data-label")) label.setAttribute("data-label", item.label);
+            }
+        }
+    }
+    function shortcutDestination(href) {
+        try {
+            const url = href && new URL(href, location.origin);
+            return url && ["https:", "http:"].includes(url.protocol) ? url.href : null;
+        }
+        catch { return null; }
+    }
+    function updateNavClone(node, item, destination) {
+        const previous = cloneMetadata.get(node);
+        if (previous?.destination === destination && previous.label === item.label && previous.icon === item.icon) return;
+        node.href = destination;
+        setShortcutAppearance(node, item);
+        cloneMetadata.set(node, { destination, label: item.label, icon: item.icon });
+    }
+    function cloneNav(template, key) {
+        const node = template.cloneNode(true);
+        node.setAttribute("data-tw-inj", key);
+        for (const attr of ["id", "data-testid", "aria-current", "data-status", "aria-describedby", "data-base-ui-tooltip-trigger"]) node.removeAttribute(attr);
+        node.querySelectorAll("[id], [data-testid]").forEach((n) => { n.removeAttribute("id"); n.removeAttribute("data-testid"); });
+        node.classList.remove("active");
         return node;
     }
 
@@ -1714,27 +1795,27 @@
     let sbRender = null;
     const nativeMoreOpen = () => !!document.querySelector(NAV_SEL + ' [data-tw-native-more][aria-expanded="true"]');
     function fillMoreMenu() {
-        if (!nativeMoreOpen()) return;
-        const menu = document.querySelector('[role="menu"]'), nav = document.querySelector(NAV_SEL);
+        const menu = getNativeMoreMenu(), nav = document.querySelector(NAV_SEL);
         if (!menu || !nav) return;
         const tpl = menu.querySelector('a[role="menuitem"]') || menu.querySelector("a[href]");
         if (!tpl) return;
         const reg = navReg();
+        const nativeIdentities = new Set([...menu.querySelectorAll('a[href]:not([data-tw-menu-inj])')]
+            .map((item) => navIdentity(readEl(item))));
         // só itens da barra (os nativos do menu já estão lá); clona um item do próprio menu → estilo do X
         for (const c of appliedCfg()) {
-            if (c.place !== "more" || !reg[c.key] || !findLive(nav, c.key) || menu.querySelector('[data-tw-menu-inj="' + CSS.escape(c.key) + '"]')) continue;
+            const injected = menu.querySelector('[data-tw-menu-inj="' + CSS.escape(c.key) + '"]');
+            if (c.place !== "more" || !reg[c.key] || nativeIdentities.has(navIdentity(reg[c.key])) || !findLive(nav, c.key)) {
+                injected?.remove();
+                continue;
+            }
+            if (injected) continue;
             const item = reg[c.key], node = tpl.cloneNode(true);
             node.setAttribute("data-tw-menu-inj", c.key);
             node.removeAttribute("data-testid");
             node.querySelectorAll("[data-testid]").forEach((n) => n.removeAttribute("data-testid"));
             if (item.href) node.setAttribute("href", item.href);
-            const svg = node.querySelector("svg");
-            if (svg && item.icon) {
-                const t = document.createElement("div"); t.innerHTML = item.icon;
-                const src = t.querySelector("svg");
-                if (src) { svg.innerHTML = src.innerHTML; svg.setAttribute("viewBox", src.getAttribute("viewBox") || "0 0 24 24"); }
-            }
-            for (const sp of node.querySelectorAll("span")) { if (sp.textContent.trim() && !sp.querySelector("*")) { sp.textContent = item.label; break; } }
+            setShortcutAppearance(node, item);
             node.addEventListener("click", (e) => {
                 // o clone não é do React: navega pelo link nativo (escondido na barra) e fecha o menu
                 e.preventDefault(); e.stopPropagation();
@@ -1749,7 +1830,6 @@
     // The native settings dialog has its own left navigation. Add the shortcut there,
     // alongside the X's settings sections, instead of putting it in the global More menu.
     let settingsShortcutBound = false;
-    let accountShortcutTrigger = null, accountMenuRequested = false;
     let inlineSettingsState = null;
     function settingsShortcutList(dialog) {
         if (!dialog) return null;
@@ -1904,15 +1984,16 @@
     function findAccountMenuTrigger() {
         const legacy = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
         if (legacy?.getClientRects?.().length) return legacy;
-        const candidates = [...document.querySelectorAll('[aria-haspopup="menu"]')]
-            .filter((candidate) => /account|conta/i.test(candidate.getAttribute("aria-label") || ""));
+        const candidates = [...document.querySelectorAll('[aria-haspopup="menu"]:not([data-tw-account-menu-proxy])')]
+            .filter((candidate) => /account|conta/i.test(candidate.getAttribute("aria-label") || "") ||
+                (candidate.closest?.(APP_RAIL) && !candidate.closest("nav") && candidate.querySelector("img")));
         return candidates.find((candidate) => candidate.getClientRects?.().length) || legacy || candidates[0] || null;
     }
     const setProxyAttribute = (element, name, value) => {
         let original = compactAccountProxyOriginal.get(element);
         if (!original) { original = new Map(); compactAccountProxyOriginal.set(element, original); }
         if (!original.has(name)) original.set(name, element.hasAttribute(name) ? element.getAttribute(name) : null);
-        element.setAttribute(name, value);
+        if (element.getAttribute(name) !== value) element.setAttribute(name, value);
     };
     const restoreProxyAttributes = (element) => {
         const original = compactAccountProxyOriginal.get(element);
@@ -1924,8 +2005,13 @@
     };
     function syncCompactAccountMenuTrigger() {
         const trigger = findAccountMenuTrigger();
+        const avatar = settings.hideLeftSidebar && trigger?.parentElement?.querySelector("img")?.closest('a, button, [role="button"]');
+        if (compactAccountProxy && compactAccountProxy !== avatar) {
+            compactAccountProxy.removeAttribute("data-tw-account-menu-proxy");
+            restoreProxyAttributes(compactAccountProxy);
+            compactAccountProxy = null;
+        }
         if (!trigger) return;
-        const avatar = trigger.parentElement?.querySelector("img")?.closest('a, button, [role="button"]');
         if (settings.hideLeftSidebar) {
             trigger.setAttribute("data-tw-account-menu-source", avatar && avatar !== trigger ? "proxy" : "avatar");
             if (avatar && avatar !== trigger) {
@@ -1954,59 +2040,44 @@
             }
         } else {
             trigger.removeAttribute("data-tw-account-menu-source");
-            if (compactAccountProxy?.isConnected) {
-                compactAccountProxy.removeAttribute("data-tw-account-menu-proxy");
-                restoreProxyAttributes(compactAccountProxy);
-            }
-            compactAccountProxy = null;
         }
     }
+    const boundAccountMenus = new WeakSet();
+    const accountMenuItems = (menu) => [...menu.querySelectorAll('[role="menuitem"], ' + ACCOUNT_LOGOUT_SEL)]
+        .filter((item) => !item.closest('[data-tw-account-settings-entry]'));
     function syncAccountSettingsShortcut() {
         const trigger = findAccountMenuTrigger();
         if (!trigger) return;
         syncCompactAccountMenuTrigger();
-        if (trigger !== accountShortcutTrigger) {
-            accountShortcutTrigger = trigger;
-            trigger.addEventListener("click", () => {
-                accountMenuRequested = trigger.getAttribute("aria-expanded") !== "true";
-                setTimeout(syncAccountSettingsShortcut, 0);
-                if (accountMenuRequested) setTimeout(() => {
-                    if (trigger.getAttribute("aria-expanded") !== "true") accountMenuRequested = false;
-                }, 1200);
-            }, true);
-        }
-        const expanded = trigger.getAttribute("aria-expanded") === "true";
-        const controlledId = trigger.getAttribute("aria-controls");
-        let menu = controlledId ? document.getElementById(controlledId) : null;
-        if (!menu && (expanded || accountMenuRequested)) {
-            const visibleMenus = [...document.querySelectorAll('[role="menu"]')]
-                .filter((candidate) => candidate.getClientRects().length > 0);
-            menu = visibleMenus[visibleMenus.length - 1] || null;
-        }
-        if (!expanded && !accountMenuRequested) return;
-        if (!menu) return;
-        if (menu.querySelector("[data-tw-account-settings-entry]")) { accountMenuRequested = false; return; }
-
-        const items = [...menu.querySelectorAll('a[role="menuitem"]')];
+        const linked = trigger.getAttribute("aria-expanded") !== "false" && linkedMenu(trigger);
+        const menu = linked || [...document.querySelectorAll(ACCOUNT_MENU_SEL)]
+            .find((candidate) => isAccountMenu(candidate) && candidate.getClientRects().length);
+        if (!menu || menu.querySelector('[data-tw-account-settings-entry], a[href="/settings"]')) return;
+        const items = accountMenuItems(menu);
         const template = items.at(-1);
-        if (!template || items.some((item) => item.getAttribute("href") === "/settings")) return;
+        if (!template) return;
 
         // /settings is the same route as the X's native "Settings and privacy" item in More.
-        const entry = template.cloneNode(false);
+        const entry = el("a", { class: template.className, role: "menuitem" });
         entry.setAttribute("data-tw-account-settings-entry", "");
         entry.setAttribute("href", "/settings");
         entry.setAttribute("tabindex", "0");
-        for (const attr of ["id", "data-testid", "data-highlighted", "aria-current", "aria-label"]) entry.removeAttribute(attr);
         const label = template.firstElementChild?.cloneNode(false) || el("span");
         label.textContent = "Configurações e privacidade";
         entry.append(label);
         template.after(entry);
 
         // The native menu's arrow-key registry does not include DOM added by the userscript.
+        if (boundAccountMenus.has(menu)) return;
+        boundAccountMenus.add(menu);
         menu.addEventListener("keydown", (event) => {
-            const current = event.target.closest('[role="menuitem"]');
-            const destination = current === template && event.key === "ArrowDown" ? entry
-                : current === entry && event.key === "ArrowUp" ? template
+            const entry = menu.querySelector("[data-tw-account-settings-entry]");
+            if (!entry) return;
+            const items = accountMenuItems(menu);
+            const last = items.at(-1);
+            const current = event.target.closest('[role="menuitem"], ' + ACCOUNT_LOGOUT_SEL);
+            const destination = current === last && event.key === "ArrowDown" ? entry
+                : current === entry && event.key === "ArrowUp" ? last
                 : current === entry && event.key === "ArrowDown" ? items[0]
                 : current === items[0] && event.key === "ArrowUp" ? entry : null;
             if (destination) {
@@ -2018,7 +2089,6 @@
                 entry.click();
             }
         }, true);
-        accountMenuRequested = false;
     }
 
     // snapshot do config APLICADO — o que está na sidebar AGORA. O painel o troca a cada edição;
@@ -2027,13 +2097,7 @@
     // seletor CSS estável de um item NATIVO (testid > href) — base da ordem/visibilidade declarativa
     function navSelFor(item) {
         if (item.href) {
-            try {
-                const url = new URL(item.href, location.origin);
-                const destination = url.origin === location.origin
-                    ? '[href$="' + canonicalNavPath(url.pathname) + '"]'
-                    : '[href="' + url.href + '"]';
-                return NAV_SEL + " a" + destination + ":not([data-tw-inj])";
-            } catch (e) {}
+            return NAV_SEL + ' a[href="' + CSS.escape(item.href) + '"]:not([data-tw-inj])';
         }
         if (item.testid) return NAV_SEL + ' [data-testid="' + item.testid + '"]:not([data-tw-inj])';
         if (item.label) return NAV_SEL + ' [aria-label="' + item.label.replace(/["\\]/g, "\\$&") + '"]:not([data-tw-inj])';
@@ -2046,10 +2110,10 @@
     function applySidebar() {
         const nav = document.querySelector(NAV_SEL);
         if (!nav) return;
-        captureSidebar();
+        const nativeItems = captureSidebar();
         if (!APPLIED) APPLIED = JSON.parse(JSON.stringify(navCfg()));   // 1ª aplicação real → fixa o snapshot
         const cfg = APPLIED, reg = navReg();
-        const template = nav.querySelector('a[role="link"]') || nav.querySelector("a[href]");
+        const template = nav.querySelector('a[role="link"]:not([data-tw-inj]), a[href]:not([data-tw-inj])');
         if (!template) return;
         nav.querySelectorAll("[data-tw-inj]").forEach((n) => {            // limpa injetados que saíram de "bar"
             const c = cfg.find((x) => x.key === n.getAttribute("data-tw-inj"));
@@ -2071,20 +2135,25 @@
                 continue;
             }
             const item = reg[c.key]; if (!item) continue;
-            const sel = navSelFor(item);
+            const native = nativeItems.get(c.key);
+            const sel = navSelFor(native || item);
             // item nativo do menu "Mais" que foi pra barra ou pros ocultos: sai do menu
-            if (c.place !== "more" && item.href) css += '[role="menu"] a[href$="' + item.href.replace(/["\\]/g, "") + '"]:not([data-tw-menu-inj]){display:none !important;}';
+            if (c.place !== "more" && item.href) css += '[data-tw-more-menu] a[href="' + CSS.escape(item.href) + '"]:not([data-tw-menu-inj]){display:none !important;}';
             if (c.place !== "bar") { if (sel) css += sel + "{display:none !important;}"; continue; }
             if (sel && reordered) css += sel + "{order:" + order + " !important;}";
             const cur = order++;
             let inj = nav.querySelector('[data-tw-inj="' + CSS.escape(c.key) + '"]');
-            const native = sel && nav.querySelector(sel);
             if (native) {
-                if (inj?.contains(document.activeElement)) native.focus({ preventScroll: true });
+                if (inj?.contains(document.activeElement)) native.el.focus({ preventScroll: true });
                 inj?.remove();
             } else {                                     // sem elemento nativo → injeta um clone (menu-only promovido)
-                if (!item.href && PORTABLE_NAV.has(c.key)) continue;
-                if (!inj) { inj = cloneNav(template, item, c.key); place(inj); }
+                const destination = shortcutDestination(item.href);
+                if (!destination) { inj?.remove(); continue; }
+                if (!inj) {
+                    inj = cloneNav(template, c.key);
+                    place(inj);
+                }
+                updateNavClone(inj, item, destination);
                 inj.style.order = reordered ? String(cur) : "";
             }
         }
@@ -2919,7 +2988,7 @@
         let saved;
         try {
             saved = localStorage.getItem(LS_KEY);
-            localStorage.setItem(LS_KEY, JSON.stringify(next));
+            persistSettings(next);
         } catch { throw new Error("Não foi possível salvar as preferências no navegador."); }
         const previous = { settings, APPLIED, curScreen };
         settings = next;
@@ -3225,7 +3294,7 @@
     }
 
     const tablistSelector = PRIMARY_SEL + ' [role="tablist"]';
-    const accountSelector = '[data-testid="SideNav_AccountSwitcher_Button"], [aria-haspopup="menu"]:is([aria-label*="conta" i], [aria-label*="account" i])';
+    const accountTriggerBranches = ACCOUNT_TRIGGER_SEL + ", " + APP_RAIL + ' [aria-haspopup="menu"]:has(img)';
     const layoutParts = [APP_MAIN, LEGACY_COLUMN, APP_FRAME].join(", ");
     const themeObserver = new MutationObserver(syncTheme);
     function observeTheme() {
@@ -3245,9 +3314,9 @@
         const layoutChanged = changedBranch(records, layoutParts, false);
         const navChanged = changedBranch(records, NAV_SEL);
         const composeChanged = changedBranch(records, COMPOSE_BUTTON);
-        const accountChanged = changedBranch(records, accountSelector);
+        const accountChanged = changedBranch(records, accountTriggerBranches);
         const rightChanged = changedBranch(records, RIGHT_SEL);
-        const menuChanged = changedBranch(records, '[role="menu"]');
+        const menuChanged = changedBranch(records, ACCOUNT_MENU_SEL);
         if (layoutChanged && isSettingsRoute(layoutPath)) syncLayoutRoute();
         if (navChanged || (menuChanged && nativeMoreOpen())) {
             applySidebar();
@@ -3272,7 +3341,8 @@
         }
         if (settings.ageBypass || layoutChanged || changedBranch(records, PRIMARY_SEL)) scheduleContentWork();
     }).observe(document.documentElement, {
-        childList: true, subtree: true, characterData: true, attributeFilter: ["aria-expanded", "aria-label", "href", "src"],
+        childList: true, subtree: true, characterData: true,
+        attributeFilter: ["aria-expanded", "aria-label", "aria-controls", "aria-labelledby", "href", "src"],
     });
 
     function writeSharedLink(text) {

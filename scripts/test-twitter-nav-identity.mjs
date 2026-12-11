@@ -34,12 +34,12 @@ assert.equal(helpers.dedupeNavConfig(config, registry), false, "repeated refresh
 const selStart = source.indexOf("    function navSelFor(item) {");
 const selEnd = source.indexOf("\n    // ---- render:", selStart);
 assert.ok(selStart >= 0 && selEnd > selStart, "navigation selector helper exists");
-const selectorContext = { NAV_SEL: "nav", URL, location: context.location, canonicalNavPath: helpers.canonicalNavPath };
+const selectorContext = { NAV_SEL: "nav", CSS: { escape: (value) => value } };
 const navSelFor = vm.runInNewContext(source.slice(selStart, selEnd).split("\n\n")[0] + "\nnavSelFor", selectorContext);
 assert.equal(
     navSelFor({ href: "/", testid: "stale-home-id" }),
-    'nav a[href$="/home"]:not([data-tw-inj])',
-    "legacy Home route targets the current native Home link instead of injecting a clone",
+    'nav a[href="/"]:not([data-tw-inj])',
+    "CSS targets the href of the live element, including the legacy root alias",
 );
 
 const liveStart = source.indexOf("    function findLive(nav, key) {");

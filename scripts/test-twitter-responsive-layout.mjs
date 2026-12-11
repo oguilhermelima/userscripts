@@ -112,7 +112,7 @@ try {
         <script>
             const readLayout = ${measure};
             {
-                const defaultPrefs = { wide: true, centerW: 940, siteScale: 110, rightFont: true, rightScale: 120,
+                const defaultPrefs = { wide: true, centerW: 940, minimalCompose: true, siteScale: 110, rightFont: true, rightScale: 120,
                     capMedia: true, mediaHeight: 40, blurMedia: true };
                 const {fixturePath = "/home", ...pref} = window.location.hash
                     ? JSON.parse(decodeURIComponent(window.location.hash.slice(1)))
@@ -898,6 +898,78 @@ try {
         { key: "p:/local_shortcut", place: "hidden", slotAssigned: true },
     ]);
     console.log("Twitter preferences backup UI: clean browser, anonymous positions, local linking, sidebar order, and hidden placement.");
+    const accountPrefs = {
+        settingsVersion: 4, hideLeftSidebar: true, moreIsNative: true,
+        navConfig: [{ key: "l:home", place: "bar" }, { key: "p:/settings", place: "bar" }, { key: "l:old", place: "bar" }],
+        navRegistry: {
+            "l:home": { href: "/", label: "Home" },
+            "p:/settings": { href: "/settings", label: "Settings" },
+            "l:old": { href: "", label: "Old account action" },
+        },
+    };
+    browser("goto", "--url", fixtureUrl + "#" + encodeURIComponent(JSON.stringify(accountPrefs)));
+    browser("reload");
+    setWidth(1920);
+    evaluate(`(() => {
+        document.querySelector(".rail nav").innerHTML =
+            '<a href="/home?source=fixture" aria-label="Home"><span><span class="opacity-0"><svg data-icon="icon-home"></svg></span>' +
+            '<span><svg data-icon="icon-home-fill"></svg></span></span><span data-label="Home">Home</span></a>' +
+            '<a href="/explore" aria-label="Explore"><svg data-icon="icon-search"></svg></a>';
+        const install = (legacy) => {
+            const host = document.querySelector(".fixture-rail-footer");
+            host.innerHTML = legacy
+                ? '<a href="/account_a"><img alt=""></a><button data-testid="SideNav_AccountSwitcher_Button">Account A</button>'
+                : '<button aria-label="Menú de la cuenta" aria-haspopup="menu" aria-expanded="false" aria-controls="account-b"><img alt=""></button>';
+            const trigger = host.querySelector("button");
+            trigger.addEventListener("click", () => {
+                trigger.setAttribute("aria-expanded", "true");
+                const container = document.createElement("div");
+                container.setAttribute("data-fixture-account-menu", "");
+                if (legacy) {
+                    container.setAttribute("data-testid", "UserFlyout");
+                    container.innerHTML = '<button role="menuitem">Add account</button>' +
+                        '<button role="menuitem" data-testid="AccountSwitcher_Logout_Button">Sign out</button>';
+                } else {
+                    container.id = "account-b";
+                    container.innerHTML = '<div role="menu"><a role="menuitem" href="/logout">Cerrar sesión</a></div>';
+                }
+                document.body.append(container);
+            });
+        };
+        window.installFixtureAccount = install;
+        install(true);
+        document.body.insertAdjacentHTML("beforeend", '<div id="unrelated-menu" role="menu"><a role="menuitem" href="/settings">Other action</a></div>');
+        document.addEventListener("click", (event) => {
+            if (!event.target.closest('[data-tw-account-settings-entry]')) return;
+            event.preventDefault();
+            event.target.closest('[data-fixture-account-menu]').remove();
+            openNativeSettings();
+        });
+        return true;
+    })()`);
+    browser("wait", "--selector", '[data-tw-inj="p:/settings"]');
+    assert.deepEqual(evaluate(`[...document.querySelectorAll('.rail nav a')].map((link) =>
+        [link.getAttribute("aria-label"), [...link.querySelectorAll("svg")].map((icon) => icon.dataset.icon)])`), [
+        ["Home", ["icon-home", "icon-home-fill"]], ["Explore", ["icon-search"]], ["Settings", ["tw-link"]],
+        ["História", [null]],
+    ]);
+    assert.equal(evaluate('!!document.querySelector(\'[data-tw-inj="l:old"]\')'), false);
+    browser("focus", "--selector", "[data-tw-account-menu-proxy]");
+    browser("keypress", "--key", "Enter");
+    const accountShortcut = '[data-fixture-account-menu] [data-tw-account-settings-entry]';
+    browser("wait", "--selector", accountShortcut);
+    assert.equal(evaluate('document.querySelectorAll("#unrelated-menu [data-tw-account-settings-entry]").length'), 0);
+    browser("focus", "--selector", '[data-testid="AccountSwitcher_Logout_Button"]');
+    browser("keypress", "--key", "ArrowDown");
+    assert.equal(evaluate('document.activeElement.getAttribute("href")'), "/settings");
+    browser("keypress", "--key", "Enter");
+    browser("wait", "--selector", "[data-tw-settings-entry]");
+    evaluate('(document.querySelector(".settings-fixture section button").click(), installFixtureAccount(false), true)');
+    browser("click", "--selector", 'button[aria-controls="account-b"]');
+    browser("wait", "--selector", accountShortcut);
+    assert.equal(evaluate('document.querySelectorAll("[data-tw-account-menu-proxy]").length'), 0);
+    assert.equal(evaluate('document.querySelectorAll("#account-b [data-tw-account-settings-entry]").length'), 1);
+    console.log("Twitter account upgrade UI: two account DOM variants, account-only settings, keyboard, and route-specific icons.");
     console.log(
         "Twitter responsive layout: 24 viewport/mode combinations, 3 row replacements, localized settings order, composer styles and persistence, sidebar alignment, settings migration, sports tabs, and synthetic Direct Copy.",
     );
